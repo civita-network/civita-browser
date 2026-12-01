@@ -40,6 +40,13 @@
       border-bottom: 1px solid var(--line);
     }
     .brand { display: flex; align-items: center; gap: .85rem; }
+    .brand-identity { display: flex; align-items: center; gap: .375rem; }
+    .brand-logo {
+      display: block;
+      flex: none;
+      width: clamp(1.75rem, 12vw, 2.5rem);
+      height: auto;
+    }
     .wordmark {
       color: var(--primary);
       font-size: 1.2rem;
@@ -462,7 +469,11 @@
 <body>
   <header class="masthead">
     <div class="brand">
-      <span class="wordmark">CIVITA</span>
+      <span class="brand-identity">
+        <img class="brand-logo" src="https://raw.githubusercontent.com/civita-network/civita-website/main/public/images/civita-logo.png"
+          width="1254" height="1254" alt="">
+        <span class="wordmark">CIVITA</span>
+      </span>
       <span class="product">Browser</span>
     </div>
     <button class="button" id="navigation-toggle" type="button" aria-controls="navigation" aria-expanded="true">
