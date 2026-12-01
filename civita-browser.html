@@ -274,12 +274,21 @@
       border-top: 1px solid var(--line);
       color: var(--muted);
     }
+    .entry-group { border-top: 1px solid var(--line); }
     .entry-group-title {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
       padding: .65rem clamp(1rem, 2.5vw, 1.6rem);
-      border-top: 1px solid var(--line);
+      border-radius: 0;
       background: var(--background);
-      color: var(--primary);
       font-size: .95rem;
+    }
+    .entry-group-title > span:first-child { overflow-wrap: anywhere; }
+    .entry-group-title .entry-count { font-weight: 400; }
+    .entry-group-title:focus-visible { outline-offset: -3px; }
+    .entry-group-children {
+      margin-inline-start: clamp(.65rem, 2.5vw, 1.6rem);
+      border-inline-start: 1px solid var(--line);
     }
     .entry { border-top: 1px solid var(--line); }
     .entry:last-child > summary { border-radius: 0 0 .85rem .85rem; }
@@ -745,7 +754,7 @@
     let selected;
     let current;
     let entries = [];
-    let entryHeadings = [];
+    let entryGroups = [];
     let request;
 
     function element(tag, className, content) {
@@ -829,7 +838,7 @@
       selected = route;
       current = undefined;
       entries = [];
-      entryHeadings = [];
+      entryGroups = [];
 
       route.button.setAttribute("aria-current", "page");
       elements.title.textContent = route.label;
@@ -1326,20 +1335,33 @@
       return { ...entry, card };
     }
 
+    function groupPropertyCount(visible, total) {
+      const count = visible === total ? total : visible + " of " + total;
+      return count + (total === 1 ? " property" : " properties");
+    }
+
     function renderEntrySections(sections, parent, source, openKeys = new Set()) {
       const cards = [];
-      const headings = [];
+      const groups = [];
       for (const { title, rows } of sections) {
         const groupEntries = rows.map((entry) => renderEntry(entry, source, openKeys.has(entry.key)));
+        const propertyCards = groupEntries.map(({ card }) => card);
         if (title) {
-          const heading = element("h3", "entry-group-title", title);
-          parent.append(heading);
-          headings.push({ heading, entries: groupEntries });
+          const disclosure = element("details", "entry-group");
+          const summary = element("summary", "tree-summary entry-group-title");
+          const count = element("span", "entry-count", groupPropertyCount(rows.length, rows.length));
+          const children = element("div", "entry-group-children");
+          summary.append(element("span", "", title), count, chevron());
+          children.append(...propertyCards);
+          disclosure.append(summary, children);
+          parent.append(disclosure);
+          groups.push({ disclosure, count, entries: groupEntries });
+        } else {
+          parent.append(...propertyCards);
         }
-        parent.append(...groupEntries.map(({ card }) => card));
         cards.push(...groupEntries);
       }
-      return { entries: cards, headings };
+      return { entries: cards, groups };
     }
 
     function updateFilters() {
@@ -1355,8 +1377,11 @@
         entry.card.hidden = !(matchesText && (selectedFilter === "" || entry.facet === facet));
         if (!entry.card.hidden) visible++;
       }
-      for (const group of entryHeadings) {
-        group.heading.hidden = group.entries.every(({ card }) => card.hidden);
+      for (const group of entryGroups) {
+        const matches = group.entries.filter(({ card }) => !card.hidden).length;
+        group.disclosure.hidden = matches === 0;
+        group.disclosure.open = filtering && matches > 0;
+        group.count.textContent = groupPropertyCount(matches, group.entries.length);
       }
       const { singular, plural } = current.view;
       const total = entries.length + " " + (entries.length === 1 ? singular : plural);
@@ -1381,7 +1406,7 @@
       const oldFacet = elements.filter.value === "" ? undefined : current?.filter.choices[Number(elements.filter.value)]?.[0];
       current = model;
       elements.entries.replaceChildren();
-      ({ entries, headings: entryHeadings } = renderEntrySections(
+      ({ entries, groups: entryGroups } = renderEntrySections(
         model.sections ?? [{ rows: model.rows }], elements.entries, route.source, openKeys
       ));
 
