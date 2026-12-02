@@ -14,4 +14,10 @@ The application is a single HTML file with embedded CSS and vanilla JavaScript. 
 - [civita-experimental-database-schema](https://github.com/civita-network/civita-experimental-database-schema) supplies the Experimental Database hierarchy, entity schemas, and controlled vocabularies.
 - [civita-documentation](https://github.com/civita-network/civita-documentation) supplies the illustration of the Experimental Database hierarchy.
 
+## Contributions
+
+The standalone Browser is for public scientific browsing only. It has no contribution interface, no accounts, and no credentials or service configuration, and it never should.
+
+The Browser embedded on [civita.network/explore](https://civita.network/explore) adds a website-owned **Suggest New Geometry** dialog for proposing Geometry Library candidates. Browsing and preparing a geometry are public; submitting one requires signing in to CIVITA. Candidates go to a private review repository and become part of the Geometry Library only through the approved review and a change in [civita-schema](https://github.com/civita-network/civita-schema). The website's [contribution guide](https://github.com/civita-network/civita-website/blob/main/docs/contribution-integration.md) describes the workflow. Browser changes reach the website through its snapshot workflow, `scripts/sync-civita-browser.mjs`.
+
 The Browser software uses the [MIT License](LICENSE). Scientific resources retain the terms of their source repositories.
