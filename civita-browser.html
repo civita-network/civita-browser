@@ -120,7 +120,7 @@
       font-size: .875rem;
       font-weight: 750;
     }
-    .tree-summary:hover, .resource:hover { background: var(--background); }
+    .tree-summary:hover, .resource:not(.planned):hover { background: var(--background); }
     .chevron {
       display: inline-block;
       flex: 0 0 auto;
@@ -133,6 +133,7 @@
     }
     details[open] > summary .chevron { transform: translateY(-.12rem) rotate(45deg); }
     .tree-children { display: grid; gap: .2rem; margin-top: .35rem; }
+    .nav-group > .tree-children { padding-inline-start: .5rem; }
     .tree-children .tree-children {
       margin-left: .65rem;
       padding-left: .45rem;
@@ -153,6 +154,15 @@
       background: var(--lavender);
       box-shadow: inset 3px 0 var(--accent);
       font-weight: 700;
+    }
+    .sidebar .planned { color: #646b76; overflow-wrap: anywhere; }
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
 
     main {
@@ -595,7 +605,7 @@
       return { id, label, source: { owner: "civita-network", repository, ref: "main", path }, ...options };
     }
 
-    function resourceCategories(resources = {}) {
+    function resourceCategories(resources) {
       return standardCategories.map(([kind, label]) => ({
         label,
         children: (resources[kind] ?? []).map((item) => ({ ...item, kind }))
@@ -674,12 +684,24 @@
     const navigation = [
       { label: "Global Resources", children: resourceCategories(globalResources) },
       {
-        label: "CIVITA Components",
+        label: "Databases",
         children: [
-          { label: "Experimental Database", overview: experimentalOverview, children: resourceCategories(experimentalResources) },
-          ...["Computational Database", "Parameter Identification", "Validation", "Benchmarking"]
-            .map((label) => ({ label, children: resourceCategories() }))
+          { label: "Experimental", overview: experimentalOverview, children: resourceCategories(experimentalResources) },
+          {
+            label: "Computational",
+            planned: true,
+            children: standardCategories.map(([, label]) => ({ label, planned: true }))
+          }
         ]
+      },
+      {
+        label: "Applications",
+        children: [
+          "Experimental Database Search",
+          "Computational Database Search",
+          "Parameter Identification and Model Validation",
+          "Model Benchmarking"
+        ].map((label) => ({ label, planned: true }))
       }
     ];
 
@@ -781,6 +803,12 @@
       return node;
     }
 
+    function markPlanned(node) {
+      node.classList.add("planned");
+      node.title = "Planned development";
+      node.append(element("span", "visually-hidden", " (Planned development)"));
+    }
+
     function renderNavigation(nodes, parent, ancestors = []) {
       for (const node of nodes) {
         if (node.children && node.overview) {
@@ -814,10 +842,15 @@
           branch.open = !ancestors.length || node.children.some((child) => child.id === initialResource);
           const summary = element("summary", "tree-summary", node.label);
           summary.append(chevron());
+          if (node.planned) markPlanned(summary);
           const children = element("div", "tree-children");
           branch.append(summary, children);
           parent.append(branch);
           renderNavigation(node.children, children, [...ancestors, node.label]);
+        } else if (node.planned) {
+          const label = element("span", "resource", node.label);
+          markPlanned(label);
+          parent.append(label);
         } else {
           const button = element("button", "resource", node.label);
           button.type = "button";
