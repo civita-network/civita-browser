@@ -1,6 +1,6 @@
 # CIVITA Browser
 
-CIVITA Browser provides read-only navigation and inspection of CIVITA scientific JSON. It displays shared geometry libraries, controlled vocabularies, and entity schemas, along with the Experimental Database hierarchy. Each resource links to its authoritative GitHub source.
+CIVITA Browser provides read-only navigation and inspection of CIVITA scientific JSON. Global Resources contains Libraries and Controlled Vocabularies. Each of the five CIVITA components has Libraries, Controlled Vocabularies, and Entities. Each published resource links to its authoritative GitHub source.
 
 ## Open locally
 
@@ -10,8 +10,8 @@ Clone this repository or download [`civita-browser.html`](civita-browser.html), 
 
 The application is a single HTML file with embedded CSS and vanilla JavaScript. It needs no build step, server, accounts, or installed dependencies. A navigation configuration maps scientific resources to files fetched from GitHub `main` at runtime. Entity schemas can define display groups with `x-civita-field-groups`; the Browser lists any remaining properties after those groups.
 
-- [civita-schema](https://github.com/civita-network/civita-schema) supplies shared geometry libraries, literature source types, and entity schemas.
-- [civita-experimental-database-schema](https://github.com/civita-network/civita-experimental-database-schema) supplies the Experimental Database hierarchy, entity schemas, and controlled vocabularies.
+- [civita-schema](https://github.com/civita-network/civita-schema) supplies the shared geometry libraries.
+- [civita-experimental-database-schema](https://github.com/civita-network/civita-experimental-database-schema) supplies the Experimental Database hierarchy, entity schemas including Literature Sources and Keywords, and controlled vocabularies including Literature Source Types.
 - [civita-documentation](https://github.com/civita-network/civita-documentation) supplies the illustration of the Experimental Database hierarchy.
 
 ## Contributions
