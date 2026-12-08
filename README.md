@@ -10,7 +10,7 @@ Clone this repository or download [`civita-browser.html`](civita-browser.html), 
 
 The application is a single HTML file with embedded CSS and vanilla JavaScript. It needs no build step, server, accounts, or installed dependencies. A navigation configuration maps scientific resources to files fetched from GitHub `main` at runtime. Entity schemas can define display groups with `x-civita-field-groups`; the Browser lists any remaining properties after those groups.
 
-- [civita-schema](https://github.com/civita-network/civita-schema) supplies the shared geometry libraries.
+- [civita-schema](https://github.com/civita-network/civita-schema) supplies the shared geometry libraries. The Browser resolves the current GitHub commit and loads the library and its repository-relative figures at that commit. It also recognizes the root paths on pre-migration commits. Download the current HTML when updating a local copy.
 - [civita-experimental-database-schema](https://github.com/civita-network/civita-experimental-database-schema) supplies the Experimental Database hierarchy, entity schemas including Literature Sources and Keywords, and controlled vocabularies including Literature Source Types.
 - [civita-documentation](https://github.com/civita-network/civita-documentation) supplies the illustration of the Experimental Database hierarchy.
 
