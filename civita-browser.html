@@ -794,6 +794,7 @@
         ["reinforcement_material_types", "Reinforcement Material Types"],
         ["rheology_modifier_types", "Rheology Modifier Types"],
         ["source_types", "Literature Source Types", "source-types"],
+        ["structural_form_types", "Structural Form Types"],
         ["superplasticizer_types", "Superplasticizer Types"],
         ["water_reducer_types", "Water Reducer Types"]
       ].map(([file, label, id = file]) => resource(
@@ -814,7 +815,10 @@
         resource("reinforcement-layouts", "Reinforcement Layouts", experimentalRepository, "reinforcement_layouts.schema.json", {
           related: ["reinforcement-components", "geometries"]
         }),
-        resource("reinforcement-materials", "Reinforcement Materials", experimentalRepository, "reinforcement_materials.schema.json")
+        resource("reinforcement-materials", "Reinforcement Materials", experimentalRepository, "reinforcement_materials.schema.json"),
+        resource("specimens", "Specimens", experimentalRepository, "specimens.schema.json", {
+          related: ["material-batches", "geometries", "reinforcement-layouts", "printing-variables"]
+        })
       ]
     };
 
