@@ -811,6 +811,9 @@
         resource("reinforcement-components", "Reinforcement Components", experimentalRepository, "reinforcement_components.schema.json", {
           related: ["reinforcement-library", "bar-designations"]
         }),
+        resource("reinforcement-layouts", "Reinforcement Layouts", experimentalRepository, "reinforcement_layouts.schema.json", {
+          related: ["reinforcement-components", "geometries"]
+        }),
         resource("reinforcement-materials", "Reinforcement Materials", experimentalRepository, "reinforcement_materials.schema.json")
       ]
     };
