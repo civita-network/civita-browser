@@ -1,11 +1,14 @@
 // Regression tests for the standalone Browser with Playwright and Chromium.
 // Experimental Database Schema files are served from a local checkout (CIVITA_EXPERIMENTAL_SCHEMA_DIR, default
-// ../civita-experimental-database-schema); every other resource is fetched from GitHub. The progressive extension
-// test replaces Tests resources with the schema repository's synthetic regression fixture inside the test only.
+// ../civita-experimental-database-schema); every other resource is fetched from GitHub. Test Types and Conditioning Types
+// are not publicly registered (CIVITA-ADR-EDB-0012 publication clarification). The generic vocabulary capabilities are
+// exercised on a temporary copy of the page that registers them for the test only, with the schema repository's
+// synthetic regression fixture replacing the Tests resources inside the test.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -16,13 +19,32 @@ const schemaDir = resolve(process.env.CIVITA_EXPERIMENTAL_SCHEMA_DIR ?? new URL(
 const readSchemaFile = (path) => readFileSync(resolve(schemaDir, path), "utf8");
 const schemaRaw = "https://raw.githubusercontent.com/civita-network/civita-experimental-database-schema/main/";
 const testsSchema = JSON.parse(readSchemaFile("tests.schema.json"));
+const pageSource = readFileSync(new URL("civita-browser.html", root), "utf8");
 const page_url = pathToFileURL(new URL("civita-browser.html", root).pathname).href;
+const unpublished = ["test_types", "conditioning_types"];
+
+// Test-only page copy registering the two unpublished vocabularies with the generic options.
+const registrationAnchor = '        ["water_reducer_types", "Water Reducer Types"]\n';
+const testOnlyRegistrations = '        ["conditioning_types", "Conditioning Types", "conditioning_types", { emptyNotice: "Test-only empty notice.", related: ["tests"] }],\n' +
+  '        ["test_types", "Test Types", "test_types", { definitionField: "schema", emptyNotice: "Test-only empty notice.", related: ["tests"] }],\n';
+let scratch;
+let testOnlyUrl;
 
 let browser;
-before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }); });
-after(async () => browser?.close());
+before(async () => {
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
+  assert.equal(pageSource.split(registrationAnchor).length, 2);
+  scratch = mkdtempSync(join(tmpdir(), "civita-browser-test-"));
+  const file = join(scratch, "civita-browser.html");
+  writeFileSync(file, pageSource.replace(registrationAnchor, testOnlyRegistrations + registrationAnchor));
+  testOnlyUrl = pathToFileURL(file).href;
+});
+after(async () => {
+  await browser?.close();
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+});
 
-async function open(overrides = {}, viewport = { width: 1440, height: 1000 }) {
+async function open(overrides = {}, viewport = { width: 1440, height: 1000 }, url = page_url) {
   const context = await browser.newContext({ viewport });
   await context.route((url) => url.href.startsWith(schemaRaw), (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname.split("/main/")[1]);
@@ -33,7 +55,7 @@ async function open(overrides = {}, viewport = { width: 1440, height: 1000 }) {
   const errors = [];
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(page_url);
+  await page.goto(url);
   await settled(page);
   return { page, errors, close: () => context.close() };
 }
@@ -63,7 +85,7 @@ async function expand(card) {
   return card.locator("> .entry-body");
 }
 
-test("navigation registers Tests after Specimens with unique identifiers and no legacy Tests resources", async () => {
+test("navigation registers Tests after Specimens, without unpublished vocabularies or legacy Tests resources", async () => {
   const { page, errors, close } = await open();
   const ids = await page.evaluate(() => {
     const collected = [];
@@ -76,10 +98,19 @@ test("navigation registers Tests after Specimens with unique identifiers and no 
     return collected;
   });
   assert.equal(new Set(ids).size, ids.length);
-  for (const id of ["tests", "test_types", "conditioning_types"]) assert.ok(ids.includes(id), id);
+  assert.ok(ids.includes("tests"));
+  for (const id of unpublished) {
+    assert.equal(ids.includes(id), false, id);
+    assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
+  }
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
   assert.deepEqual(entities.slice(-2), ["Specimens", "Tests"]);
+  const vocabularies = await page.evaluate(() => experimentalResources.vocabulary.map(({ id, label }) => id + " " + label));
+  assert.equal(vocabularies.some((item) => /test_types|conditioning_types|Test Types|Conditioning Types/.test(item)), false);
+  const labels = await page.locator("#navigation").textContent();
+  for (const label of ["Test Types", "Conditioning Types"]) assert.equal(labels.includes(label), false, label);
   const paths = await page.evaluate(() => [...routes.values()].map((route) => route.source?.path ?? ""));
+  for (const file of ["test_types.json", "conditioning_types.json"]) assert.equal(paths.some((path) => path.endsWith(file)), false, file);
   for (const legacy of ["test_types_library", "curing_conditions", "tests_schema", "observed_mechanisms",
     "thermal_boundary_conditions", "hygral_boundary_conditions"]) {
     assert.equal(paths.some((path) => path.includes(legacy)), false, legacy);
@@ -101,7 +132,8 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
   for (const value of ["Entity definition", "Version 1.0.0", "draft"]) assert.ok(metadata.includes(value), value);
   const notice = await page.locator("#notice");
   assert.equal(await notice.isVisible(), true);
-  for (const phrase of ["approved", "infrastructure is implemented", "progressive scientific development", "ingestion is not available", "not a formal release"]) {
+  for (const phrase of ["approved", "infrastructure is implemented", "progressive scientific development", "ingestion is not available",
+    "published separately after their scientific approval", "not a formal release"]) {
     assert.ok((await notice.textContent()).includes(phrase), phrase);
   }
   for (const key of properties) {
@@ -114,10 +146,17 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
   }
   assert.ok((await entry(page.locator("#entries"), "age_days").locator(".identifier").allTextContents()).includes("days"));
 
+  // Related resources contain only published routes.
+  const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related resources" });
+  assert.deepEqual(await related.locator("button").allTextContents(), ["Specimens"]);
+  assert.equal(await page.locator("#resource-links").textContent().then((text) => /Test Types|Conditioning Types/.test(text)), false);
+
+  // The vocabulary reference is kept as a link to the authoritative repository file, without a Browser view.
   const testType = await expand(entry(page.locator("#entries"), "test_type"));
   assert.ok((await testType.textContent()).includes("Any value (no value is admissible)"));
-  await testType.locator("details.linked-terms > summary").click();
-  await testType.locator("details.linked-terms .entry-count").filter({ hasText: "0 terms" }).waitFor();
+  const reference = testType.locator("a", { hasText: testsSchema.properties.test_type["x-civita-vocabulary"] });
+  assert.match(await reference.getAttribute("href"), /^https:\/\/github\.com\/civita-network\/civita-experimental-database-schema\/blob\//);
+  assert.equal(await testType.locator("details.linked-terms").count(), 0);
 
   const repeats = await expand(entry(page.locator("#entries"), "number_of_repeats"));
   assert.match(await repeats.textContent(), /Minimum\s*1/);
@@ -134,20 +173,31 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
     assert.ok(badges.includes(unit) && badges.includes("Optional"), key);
   }
   assert.ok((await entry(nested, "conditioning_type").locator(".identifier").allTextContents()).includes("Required"));
+  const conditioningType = await expand(entry(nested, "conditioning_type"));
+  assert.equal(await conditioningType.locator("details.linked-terms").count(), 0);
+  assert.ok((await conditioningType.textContent()).includes("conditioning_types.json"));
   const humidity = await expand(entry(nested, "relative_humidity_percent"));
   assert.match(await humidity.textContent(), /Maximum\s*100/);
   assert.deepEqual(errors, []);
   await close();
 });
 
-for (const [id, label] of [["test_types", "No individual test definition has been approved yet."],
-  ["conditioning_types", "No conditioning type has been approved yet."]]) {
-  test(`empty ${id} vocabulary is shown with a development notice, not an error`, async () => {
-    const { page, errors, close } = await open();
+test("previous vocabulary deep links fall back like any unknown resource", async () => {
+  const { page, errors, close } = await open();
+  const fallback = await page.evaluate((ids) => ids.map((id) => (routes.get(id) ?? routes.get(initialResource)).id), unpublished);
+  assert.deepEqual(fallback, ["geometry-library", "geometry-library"]);
+  assert.equal(await page.locator("#page-title").textContent(), "Geometry Library");
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+for (const id of unpublished) {
+  test(`test-only registration: empty ${id} vocabulary shows the generic empty notice`, async () => {
+    const { page, errors, close } = await open({}, undefined, testOnlyUrl);
     await select(page, id);
     assert.equal(await page.locator("#count").textContent(), "0 terms");
     assert.equal(await page.locator("#entries details.entry").count(), 0);
-    assert.ok((await page.locator("#notice").textContent()).startsWith(label));
+    assert.equal(await page.locator("#notice").textContent(), "Test-only empty notice.");
     assert.equal(await page.locator("#notice").isVisible(), true);
     assert.equal(await page.locator("#empty").isVisible(), true);
     assert.equal((await page.locator("body").textContent()).includes("synthetic"), false);
@@ -156,7 +206,7 @@ for (const [id, label] of [["test_types", "No individual test definition has bee
   });
 }
 
-test("synthetic fixture: approved definitions render progressively without Browser changes", async () => {
+test("synthetic fixture on the test-only registration: approved definitions render progressively", async () => {
   const fixture = JSON.parse(readSchemaFile("tests/fixtures/synthetic_tests_resources.json"));
   assert.equal(fixture.metadata.synthetic, true);
   const schema = structuredClone(testsSchema);
@@ -166,19 +216,19 @@ test("synthetic fixture: approved definitions render progressively without Brows
   const { page, errors, close } = await open({
     "tests.schema.json": JSON.stringify(schema),
     "concrete-experimental-database-vocab/test_types.json": JSON.stringify(fixture.test_types)
-  });
+  }, undefined, testOnlyUrl);
   await select(page, "test_types");
   assert.equal(await page.locator("#count").textContent(), "3 terms");
   assert.equal(await page.locator("#notice").isHidden(), true);
   // Matches only through the alias of synthetic_gamma.
-  await page.fill("#search", "lonely ambiguous");
+  await page.fill("#search", "lonely_ambiguous");
   assert.equal(await page.locator("#count").textContent(), "1 of 3 terms");
   await page.fill("#search", "");
 
   const alpha = await expand(entry(page.locator("#entries"), "synthetic_alpha"));
   assert.ok((await page.locator("#entries details.entry").first().locator("> summary").textContent()).includes(fixture.test_types.entries[0].definition));
   const aliasText = await alpha.locator(".entry-field").filter({ hasText: "Aliases" }).textContent();
-  for (const text of ["synthetic shared term", "synthetic alpha term", "Ambiguous", "true", "false"]) assert.ok(aliasText.includes(text), text);
+  for (const text of ["synthetic_shared_term", "synthetic_alpha_term", "Ambiguous", "true", "false"]) assert.ok(aliasText.includes(text), text);
   const definition = alpha.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Definition$/ }) });
   await definition.locator("h3", { hasText: "Applicable standards" }).waitFor();
   const standards = await definition.locator(".entry-field").filter({ hasText: "Applicable standards" }).textContent();
