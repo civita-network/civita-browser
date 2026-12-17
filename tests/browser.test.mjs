@@ -1,0 +1,239 @@
+// Regression tests for the standalone Browser with Playwright and Chromium.
+// Experimental Database Schema files are served from a local checkout (CIVITA_EXPERIMENTAL_SCHEMA_DIR, default
+// ../civita-experimental-database-schema); every other resource is fetched from GitHub. The progressive extension
+// test replaces Tests resources with the schema repository's synthetic regression fixture inside the test only.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { after, before, test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const root = new URL("../", import.meta.url);
+const schemaDir = resolve(process.env.CIVITA_EXPERIMENTAL_SCHEMA_DIR ?? new URL("../civita-experimental-database-schema", root).pathname);
+const readSchemaFile = (path) => readFileSync(resolve(schemaDir, path), "utf8");
+const schemaRaw = "https://raw.githubusercontent.com/civita-network/civita-experimental-database-schema/main/";
+const testsSchema = JSON.parse(readSchemaFile("tests.schema.json"));
+const page_url = pathToFileURL(new URL("civita-browser.html", root).pathname).href;
+
+let browser;
+before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }); });
+after(async () => browser?.close());
+
+async function open(overrides = {}, viewport = { width: 1440, height: 1000 }) {
+  const context = await browser.newContext({ viewport });
+  await context.route((url) => url.href.startsWith(schemaRaw), (route) => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname.split("/main/")[1]);
+    const body = overrides[path] ?? readSchemaFile(path);
+    return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body });
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(page_url);
+  await settled(page);
+  return { page, errors, close: () => context.close() };
+}
+
+async function settled(page) {
+  await page.waitForFunction(() => document.querySelector("#spinner").hidden && !document.querySelector("#catalog").hidden ||
+    !document.querySelector("#overview").hidden || document.querySelector("#status-box.error"), null, { timeout: 30000 });
+  assert.equal(await page.locator("#status-box.error").count(), 0, await page.locator("#status-message").textContent());
+}
+
+async function select(page, id) {
+  await page.evaluate((target) => {
+    const route = routes.get(target);
+    revealRoute(route);
+    route.button.click();
+  }, id);
+  await page.waitForFunction((target) => selected?.id === target && !request, id, { timeout: 30000 });
+  await settled(page);
+}
+
+const entry = (scope, title) => scope.locator("details.entry").filter({
+  has: scope.page().locator(".entry-title", { hasText: new RegExp("^" + title + "$") })
+}).first();
+
+async function expand(card) {
+  if (!(await card.evaluate((node) => node.open))) await card.locator("> summary").click();
+  return card.locator("> .entry-body");
+}
+
+test("navigation registers Tests after Specimens with unique identifiers and no legacy Tests resources", async () => {
+  const { page, errors, close } = await open();
+  const ids = await page.evaluate(() => {
+    const collected = [];
+    const walk = (nodes) => nodes.forEach((node) => {
+      if (node.overview) collected.push(node.overview.id);
+      if (node.id) collected.push(node.id);
+      if (node.children) walk(node.children);
+    });
+    walk(navigation);
+    return collected;
+  });
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ["tests", "test_types", "conditioning_types"]) assert.ok(ids.includes(id), id);
+  const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
+  assert.deepEqual(entities.slice(-2), ["Specimens", "Tests"]);
+  const paths = await page.evaluate(() => [...routes.values()].map((route) => route.source?.path ?? ""));
+  for (const legacy of ["test_types_library", "curing_conditions", "tests_schema", "observed_mechanisms",
+    "thermal_boundary_conditions", "hygral_boundary_conditions"]) {
+    assert.equal(paths.some((path) => path.includes(legacy)), false, legacy);
+  }
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("Tests entity shows the 14 authoritative properties, draft status and development notice", async () => {
+  const { page, errors, close } = await open();
+  await select(page, "tests");
+  const properties = Object.keys(testsSchema.properties);
+  assert.equal(properties.length, 14);
+  assert.equal(await page.locator("#page-title").textContent(), "Tests");
+  assert.equal(await page.locator("#count").textContent(), "14 properties");
+  assert.deepEqual(await page.locator("#entries > details.entry .entry-title").allTextContents(), properties);
+  assert.equal(await page.locator("#description").textContent(), testsSchema.metadata.description);
+  const metadata = await page.locator("#metadata").textContent();
+  for (const value of ["Entity definition", "Version 1.0.0", "draft"]) assert.ok(metadata.includes(value), value);
+  const notice = await page.locator("#notice");
+  assert.equal(await notice.isVisible(), true);
+  for (const phrase of ["approved", "infrastructure is implemented", "progressive scientific development", "ingestion is not available", "not a formal release"]) {
+    assert.ok((await notice.textContent()).includes(phrase), phrase);
+  }
+  for (const key of properties) {
+    const card = entry(page.locator("#entries"), key);
+    const badges = await card.locator(".identifier").allTextContents();
+    const expected = testsSchema.required.includes(key) ? "Required"
+      : ["test_standard", "test_standard_compliance"].includes(key) ? "Conditional" : "Optional";
+    assert.ok(badges.includes(expected), key + " " + badges);
+    assert.equal(await card.locator("> summary .entry-description").textContent(), testsSchema.properties[key].description);
+  }
+  assert.ok((await entry(page.locator("#entries"), "age_days").locator(".identifier").allTextContents()).includes("days"));
+
+  const testType = await expand(entry(page.locator("#entries"), "test_type"));
+  assert.ok((await testType.textContent()).includes("Any value (no value is admissible)"));
+  await testType.locator("details.linked-terms > summary").click();
+  await testType.locator("details.linked-terms .entry-count").filter({ hasText: "0 terms" }).waitFor();
+
+  const repeats = await expand(entry(page.locator("#entries"), "number_of_repeats"));
+  assert.match(await repeats.textContent(), /Minimum\s*1/);
+
+  const history = await expand(entry(page.locator("#entries"), "conditioning_history"));
+  const items = history.locator("> details.nested-schema").filter({ hasText: "Items" });
+  await items.locator("> summary").click();
+  const nested = items.locator("details.nested-schema").filter({ hasText: "Nested properties" }).first();
+  await nested.locator("> summary").click();
+  const stage = testsSchema.properties.conditioning_history.items.properties;
+  assert.deepEqual(await nested.locator("> details.entry .entry-title").allTextContents(), Object.keys(stage));
+  for (const [key, unit] of [["start_age_days", "days"], ["end_age_days", "days"], ["temperature_degC", "degC"], ["relative_humidity_percent", "percent"]]) {
+    const badges = await entry(nested, key).locator(".identifier").allTextContents();
+    assert.ok(badges.includes(unit) && badges.includes("Optional"), key);
+  }
+  assert.ok((await entry(nested, "conditioning_type").locator(".identifier").allTextContents()).includes("Required"));
+  const humidity = await expand(entry(nested, "relative_humidity_percent"));
+  assert.match(await humidity.textContent(), /Maximum\s*100/);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+for (const [id, label] of [["test_types", "No individual test definition has been approved yet."],
+  ["conditioning_types", "No conditioning type has been approved yet."]]) {
+  test(`empty ${id} vocabulary is shown with a development notice, not an error`, async () => {
+    const { page, errors, close } = await open();
+    await select(page, id);
+    assert.equal(await page.locator("#count").textContent(), "0 terms");
+    assert.equal(await page.locator("#entries details.entry").count(), 0);
+    assert.ok((await page.locator("#notice").textContent()).startsWith(label));
+    assert.equal(await page.locator("#notice").isVisible(), true);
+    assert.equal(await page.locator("#empty").isVisible(), true);
+    assert.equal((await page.locator("body").textContent()).includes("synthetic"), false);
+    assert.deepEqual(errors, []);
+    await close();
+  });
+}
+
+test("synthetic fixture: approved definitions render progressively without Browser changes", async () => {
+  const fixture = JSON.parse(readSchemaFile("tests/fixtures/synthetic_tests_resources.json"));
+  assert.equal(fixture.metadata.synthetic, true);
+  const schema = structuredClone(testsSchema);
+  schema["x-civita-test-standards"] = fixture.test_standards;
+  schema.$defs.test_types.$defs = fixture.test_type_definitions;
+  schema.$defs.shared = { $defs: fixture.shared_definitions };
+  const { page, errors, close } = await open({
+    "tests.schema.json": JSON.stringify(schema),
+    "concrete-experimental-database-vocab/test_types.json": JSON.stringify(fixture.test_types)
+  });
+  await select(page, "test_types");
+  assert.equal(await page.locator("#count").textContent(), "3 terms");
+  assert.equal(await page.locator("#notice").isHidden(), true);
+  // Matches only through the alias of synthetic_gamma.
+  await page.fill("#search", "lonely ambiguous");
+  assert.equal(await page.locator("#count").textContent(), "1 of 3 terms");
+  await page.fill("#search", "");
+
+  const alpha = await expand(entry(page.locator("#entries"), "synthetic_alpha"));
+  assert.ok((await page.locator("#entries details.entry").first().locator("> summary").textContent()).includes(fixture.test_types.entries[0].definition));
+  const aliasText = await alpha.locator(".entry-field").filter({ hasText: "Aliases" }).textContent();
+  for (const text of ["synthetic shared term", "synthetic alpha term", "Ambiguous", "true", "false"]) assert.ok(aliasText.includes(text), text);
+  const definition = alpha.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Definition$/ }) });
+  await definition.locator("h3", { hasText: "Applicable standards" }).waitFor();
+  const standards = await definition.locator(".entry-field").filter({ hasText: "Applicable standards" }).textContent();
+  for (const text of ["SYNTHETIC-ACTIVE", "active", "SYNTHETIC-WITHDRAWN", "withdrawn", "SYNTHETIC-UNKNOWN", "unknown"]) assert.ok(standards.includes(text), text);
+  const nested = definition.locator("details.nested-schema").filter({ hasText: "Nested properties" }).first();
+  await nested.locator("> summary").click();
+  const parameters = await expand(entry(nested, "parameters"));
+  const parameterList = parameters.locator("details.nested-schema").filter({ hasText: "Nested properties" }).first();
+  await parameterList.locator("> summary").click();
+  const span = await entry(parameterList, "synthetic_span_mm").locator(".identifier").allTextContents();
+  assert.ok(span.includes("mm") && span.includes("Required") && span.includes("number"), span.join());
+  assert.ok((await entry(parameterList, "synthetic_offset_mm").locator(".identifier").allTextContents()).includes("Optional"));
+  assert.match(await (await expand(entry(parameterList, "synthetic_span_mm"))).textContent(), /Maximum\s*5000/);
+
+  const beta = await expand(entry(page.locator("#entries"), "synthetic_beta"));
+  const betaDefinition = beta.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Definition$/ }) });
+  await betaDefinition.locator("h3", { hasText: "Applicable standards" }).waitFor();
+  assert.ok((await betaDefinition.locator(".entry-field").filter({ hasText: "Applicable standards" }).textContent()).includes("None"));
+  const betaNested = betaDefinition.locator("details.nested-schema").filter({ hasText: "Nested properties" }).first();
+  await betaNested.locator("> summary").click();
+  assert.ok((await entry(betaNested, "parameters").locator(".identifier").allTextContents()).includes("Not admissible"));
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("existing entities, vocabularies and libraries are unaffected", async () => {
+  const { page, errors, close } = await open();
+  assert.equal(await page.locator("#page-title").textContent(), "Geometry Library");
+  for (const [id, file, count] of [["specimens", "specimens.schema.json", "properties"],
+    ["reinforcement-components", "reinforcement_components.schema.json", "properties"],
+    ["reinforcement-layouts", "reinforcement_layouts.schema.json", "properties"]]) {
+    await select(page, id);
+    const expected = Object.keys(JSON.parse(readSchemaFile(file)).properties).length;
+    assert.equal(await page.locator("#count").textContent(), expected + " " + count, id);
+    assert.equal(await page.locator("#notice").isHidden(), true, id);
+  }
+  await select(page, "structural_form_types");
+  const terms = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/structural_form_types.json")).entries.length;
+  assert.equal(await page.locator("#count").textContent(), terms + " terms");
+  assert.equal(await page.locator("#empty").isHidden(), true);
+  await select(page, "reinforcement-library");
+  assert.match(await page.locator("#count").textContent(), /parametrizations$/);
+  await select(page, "experimental-database");
+  assert.match(await page.locator("#metadata").textContent(), /14 entities/);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("mobile layout keeps Tests navigation usable", async () => {
+  const { page, errors, close } = await open({}, { width: 390, height: 844 });
+  await page.locator("#navigation-toggle").click();
+  await page.locator("#navigation").waitFor({ state: "visible" });
+  await select(page, "tests");
+  assert.equal(await page.locator("#count").textContent(), "14 properties");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  assert.deepEqual(errors, []);
+  await close();
+});

@@ -13,7 +13,16 @@ The application is a single HTML file with embedded CSS and vanilla JavaScript. 
 - [civita-schema](https://github.com/civita-network/civita-schema) supplies the shared geometry libraries. The Browser resolves the current GitHub commit and loads the library and its repository-relative figures at that commit. It also recognizes the root paths on pre-migration commits. Download the current HTML when updating a local copy.
 - civita-schema also supplies the shared [Reinforcement Library](https://github.com/civita-network/civita-schema/tree/main/libraries/reinforcements) and its Bar Designations controlled vocabulary. The library and its figures are resolved at one commit. The Browser lists every entry under `reinforcements` and shows every figure under each entry's `reference_system.figures`, with its title, SVG, PDF, and TikZ sources. Selecting another figure leaves the selected resource unchanged. Adding a parametrization or figure to the library JSON requires no Browser change.
 - [civita-experimental-database-schema](https://github.com/civita-network/civita-experimental-database-schema) supplies the Experimental Database hierarchy, entity schemas including Literature Sources, Keywords and Reinforcement Components, and controlled vocabularies including Literature Source Types. Schema annotations that identify global scientific resources (`x-civita-geometry-library`, `x-civita-standard-geometry-library` and `x-civita-reinforcement-library`) are shown as labelled links. Reinforcement Components also links to the Reinforcement Library and Bar Designations as related resources.
+- The draft Tests entity (`tests.schema.json`) and its Test Types and Conditioning Types vocabularies are shown for scientific inspection with a development notice. A vocabulary with no entries is valid; its notice is shown until the first approved entry is published. Each Test Types entry's `schema` pointer is resolved in `tests.schema.json` to show its parameters, units, constraints and applicable standards with their external status, so an approved test type appears without a Browser change. Aliases may be strings or `{ alias, ambiguous }` objects. Legacy `test_types_library.json` and `curing_conditions.json` are not registered.
 - [civita-documentation](https://github.com/civita-network/civita-documentation) supplies the illustration of the Experimental Database hierarchy.
+
+## Tests
+
+The regression tests drive the standalone HTML with the preinstalled Playwright and Chromium. They serve Experimental Database Schema files from a local checkout and fetch every other resource from GitHub. The progressive extension test injects the schema repository's synthetic fixture inside the test only.
+
+```sh
+CIVITA_EXPERIMENTAL_SCHEMA_DIR=../civita-experimental-database-schema node --test tests/*.test.mjs
+```
 
 ## Contributions
 
