@@ -333,6 +333,33 @@ test("Geometry Standards is a controlled vocabulary with nine terms linked to th
     assert.equal(await page.locator("#count").textContent(), "5 of 9 terms");
     await page.locator("#search").fill("");
 
+    // General conventions only: no source, unit, geometry, or method specifics.
+    assert.equal(await page.locator("#conventions-title").textContent(), "Vocabulary conventions");
+    const conventions = await page.locator("#conventions-content").textContent();
+    assert.match(conventions, /Units/);
+    for (const specific of [/Original length/, /25\.4/, /AASHTO/, /PCI/, /A_exc_t/, /Area preserving/i, /Supporting references/, /Sources/]) {
+      assert.doesNotMatch(conventions, specific, String(specific));
+    }
+    // Shared source metadata is shown once per source group.
+    const groups = page.locator("#entries details.entry-group");
+    assert.equal(await groups.count(), 2);
+    for (const [index, reference] of [[0, "AASHTO I-Beams"], [1, "AASHTO-PCI Bulb-Tees"]]) {
+      const group = groups.nth(index);
+      await group.evaluate((node) => { node.open = true; });
+      const record = group.locator("> .entry-group-children > details.group-record");
+      assert.equal(await record.count(), 1);
+      await record.locator("> summary").click();
+      await record.locator("> .entry-body").waitFor();
+      const text = await record.textContent();
+      for (const expected of [reference, "revision Nov 11", "Verification references", "Brice", "SHA-256"]) assert.ok(text.includes(expected), expected);
+    }
+    // The equivalence formula belongs to the approximate entries only.
+    const approximate = await expand(entry(page.locator("#entries"), "AASHTO-PCI BT-54"));
+    const approximateText = await approximate.textContent();
+    for (const expected of ["area_preserving_equivalent", "A_exc_t", "h_t_eq", "62.089", "Standard parameters (canonical units)"]) assert.ok(approximateText.includes(expected), expected);
+    const exactText = await (await expand(entry(page.locator("#entries"), "AASHTO Type I"))).textContent();
+    assert.ok(!exactText.includes("A_exc_t") && !exactText.includes("area_preserving_equivalent"));
+
     const card = entry(page.locator("#entries"), "AASHTO Type IV");
     await card.evaluate((node) => { for (let d = node.parentElement; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true; });
     const body = await expand(card);
