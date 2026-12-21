@@ -306,3 +306,50 @@ test("generic geometry companions use the SVG revision", async () => {
     await close();
   }
 });
+
+test("Geometry Standards is a controlled vocabulary with nine terms linked to the Geometry Library", async () => {
+  const { page, errors, close } = await open();
+  try {
+    const registration = await page.evaluate(() => ({
+      libraries: globalResources.library.map(({ id }) => id),
+      vocabularies: globalResources.vocabulary.map(({ id }) => id),
+      navigation: document.querySelector("#navigation").textContent
+    }));
+    assert.deepEqual(registration.libraries, ["geometry-library", "reinforcement-library"]);
+    assert.deepEqual(registration.vocabularies, ["bar-designations", "geometry-standards"]);
+    assert.doesNotMatch(registration.navigation, /Standardized Geometry Library/);
+    assert.equal(await page.locator("#count").textContent(), "8 geometry types");
+
+    await select(page, "geometry-standards");
+    assert.equal(await page.locator("#count").textContent(), "9 terms");
+    assert.match(await page.locator("#metadata").textContent(), /civita\.common\.geometry_standards/);
+    const identifiers = await page.locator("#entries .entry .identifier, #entries .entry code").allTextContents();
+    for (const term of ["aashto_pci_type_i", "aashto_pci_type_iv", "aashto_pci_type_v", "aashto_pci_bt_54", "aashto_pci_bt_72"]) {
+      assert.ok(identifiers.some((text) => text.includes(term)), term);
+    }
+    await page.locator("#search").fill("BT-63");
+    assert.equal(await page.locator("#count").textContent(), "1 of 9 terms");
+    await page.locator("#search").fill("approximate");
+    assert.equal(await page.locator("#count").textContent(), "5 of 9 terms");
+    await page.locator("#search").fill("");
+
+    const card = entry(page.locator("#entries"), "AASHTO Type IV");
+    await card.evaluate((node) => { for (let d = node.parentElement; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true; });
+    const body = await expand(card);
+    const text = await body.textContent();
+    for (const expected of ["exact", "1371.6", "152.4", "Contributor parameters", "length", "Appendix B-7"]) assert.ok(text.includes(expected), expected);
+    await body.getByRole("button", { name: "GLOB-GEO0008 in Geometry Library" }).click();
+    await page.waitForFunction(() => selected?.id === "geometry-library" && !request, null, { timeout: 30000 });
+    await settled(page);
+    assert.equal(await page.locator("#search").inputValue(), "GLOB-GEO0008");
+    assert.equal(await page.locator("#count").textContent(), "1 of 8 geometry types");
+
+    await select(page, "geometries");
+    assert.match(await page.locator("main").textContent(), /geometry_standards\.json/);
+    assert.doesNotMatch(await page.locator("main").textContent(), /standard_geometry_library|GLOB-SGEO/);
+    assert.match(await page.locator("#resource-links").textContent(), /Geometry Standards/);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
