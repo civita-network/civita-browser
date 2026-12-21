@@ -287,3 +287,22 @@ test("mobile layout keeps Tests navigation usable", async () => {
   assert.deepEqual(errors, []);
   await close();
 });
+
+test("generic geometry companions use the SVG revision", async () => {
+  const { page, close } = await open();
+  try {
+    const card = page.locator("#entries details.entry").first();
+    await expand(card);
+    const svg = new URL(await card.locator("img.geometry-figure").getAttribute("src"));
+    const [, owner, repo, revision] = svg.pathname.split("/");
+    assert.match(revision, /^[a-f0-9]{40}$/);
+    const base = "https://github.com/" + owner + "/" + repo + "/blob/" + revision;
+    const path = svg.pathname.split(revision)[1];
+    assert.equal(await card.getByRole("link", { name: "PDF", exact: true }).getAttribute("href"),
+      base + path.replace(/\.svg$/, ".pdf"));
+    assert.equal(await card.getByRole("link", { name: "TikZ source" }).getAttribute("href"),
+      base + path.replace("/generated/", "/tikz/").replace(/\.svg$/, ".tex"));
+  } finally {
+    await close();
+  }
+});
