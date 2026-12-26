@@ -26,6 +26,7 @@ const pageSource = readFileSync(new URL("civita-browser.html", root), "utf8");
 const page_url = pathToFileURL(new URL("civita-browser.html", root).pathname).href;
 const unpublished = ["boundary_interface_types"];
 const documentationRaw = "https://raw.githubusercontent.com/civita-network/civita-documentation/main/";
+const testFigureRaw = "https://raw.githubusercontent.com/civita-network/civita-experimental-database-schema/main/";
 const approvedTestTypes = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/test_types.json")).entries;
 const conditioningTypes = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/conditioning_types.json"));
 const conditioningPurposes = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/conditioning_purposes.json"));
@@ -68,7 +69,9 @@ async function open(overrides = {}, viewport = { width: 1440, height: 1000 }, ur
     const path = decodeURIComponent(new URL(route.request().url()).pathname.split("/main/")[1]);
     requested.push(path);
     const body = overrides[path] ?? readSchemaFile(path);
-    return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body });
+    // The test illustrations are also read from this repository (test-figures/, T-03).
+    const contentType = path.endsWith(".svg") ? "image/svg+xml" : "application/json";
+    return route.fulfill({ status: 200, contentType, headers: { "access-control-allow-origin": "*" }, body });
   });
   const page = await context.newPage();
   const errors = [];
@@ -378,14 +381,17 @@ test("Test Types is reached through Experimental Database, Tests and shows the a
     }
     assert.ok((await parameters.textContent()).includes("false"), "closed parameters object");
 
-    // Scientific documentation and the approved illustration are read from civita-documentation.
+    // The scientific manual is read from civita-documentation; the authoritative illustration, its sources and the
+    // Test Figure Design Standard from test-figures/ of civita-experimental-database-schema (T-03, TF-D04, TF-D14).
     const documentation = body.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Scientific documentation$/ }) });
     const links = await documentation.locator("a").evaluateAll((nodes) => nodes.map((node) => node.href));
     assert.ok(links.includes("https://github.com/civita-network/civita-documentation/blob/main/main.pdf"));
-    assert.ok(links.every((href) => href.startsWith("https://github.com/civita-network/civita-documentation/blob/main/")), links.join());
+    assert.ok(links.includes("https://github.com/civita-network/civita-experimental-database-schema/blob/main/test-figures/tikz/" + approved.term + ".tex"));
+    assert.ok(links.every((href) => href === "https://github.com/civita-network/civita-documentation/blob/main/main.pdf"
+      || href.startsWith("https://github.com/civita-network/civita-experimental-database-schema/blob/main/test-figures/")), links.join());
     const image = documentation.locator("img");
     await page.waitForFunction((node) => node.complete && node.naturalWidth > 0, await image.elementHandle(), { timeout: 30000 });
-    assert.equal(await image.getAttribute("src"), documentationRaw + "figs/test_types/" + approved.term + "/configuration.svg");
+    assert.equal(await image.getAttribute("src"), testFigureRaw + "test-figures/generated/" + approved.term + ".svg");
     for (const name of ["SVG", "PDF", "TikZ source"]) assert.equal(await documentation.getByRole("link", { name, exact: true }).count(), 1, name);
   }
   assert.deepEqual(errors, []);
@@ -396,13 +402,15 @@ test("test type documentation metadata covers exactly the approved terms and res
   const { page, errors, close } = await open();
   const documentation = await page.evaluate(() => routes.get("test_types").termDocumentation);
   assert.deepEqual(Object.keys(documentation).sort(), approvedTestTypes.map(({ term }) => term).sort());
-  const paths = Object.values(documentation).flatMap(({ documents, figure }) => [
-    ...documents.map(([, path]) => path),
-    figure.path, figure.pdf_path, figure.source_path, ...figure.supporting_sources
+  const rawBase = (source) => source?.repository === "civita-experimental-database-schema" ? testFigureRaw : documentationRaw;
+  const urls = Object.values(documentation).flatMap(({ documents, figure, figure_source }) => [
+    ...documents.map(([, path, source]) => rawBase(source) + path),
+    ...[figure.path, figure.pdf_path, figure.source_path, ...figure.supporting_sources].map((path) => rawBase(figure_source) + path)
   ]);
-  const statuses = await page.evaluate((urls) => Promise.all(urls.map((url) => fetch(url, { method: "HEAD" })
-    .then((response) => response.status, () => 0))), paths.map((path) => documentationRaw + path));
-  assert.deepEqual(statuses, paths.map(() => 200), paths.join());
+  for (const { figure_source } of Object.values(documentation)) assert.equal(figure_source?.repository, "civita-experimental-database-schema");
+  const statuses = await page.evaluate((list) => Promise.all(list.map((url) => fetch(url, { method: "HEAD" })
+    .then((response) => response.status, () => 0))), urls);
+  assert.deepEqual(statuses, urls.map(() => 200), urls.join());
   assert.deepEqual(errors, []);
   await close();
 });
