@@ -67,7 +67,8 @@ async function open(overrides = {}, viewport = { width: 1440, height: 1000 }, ur
 
 async function settled(page) {
   await page.waitForFunction(() => document.querySelector("#spinner").hidden && !document.querySelector("#catalog").hidden ||
-    !document.querySelector("#overview").hidden || document.querySelector("#status-box.error"), null, { timeout: 30000 });
+    !document.querySelector("#overview").hidden || !document.querySelector("#landing").hidden ||
+    document.querySelector("#status-box.error"), null, { timeout: 30000 });
   assert.equal(await page.locator("#status-box.error").count(), 0, await page.locator("#status-message").textContent());
 }
 
@@ -192,8 +193,8 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
 test("previous vocabulary deep links fall back like any unknown resource", async () => {
   const { page, errors, close } = await open();
   const fallback = await page.evaluate((ids) => ids.map((id) => (routes.get(id) ?? routes.get(initialResource)).id), unpublished);
-  assert.deepEqual(fallback, ["geometry-library", "geometry-library", "geometry-library"]);
-  assert.equal(await page.locator("#page-title").textContent(), "Geometry Library");
+  assert.deepEqual(fallback, ["overview", "overview", "overview"]);
+  assert.equal(await page.locator("#page-title").textContent(), "CIVITA Browser");
   assert.deepEqual(errors, []);
   await close();
 });
@@ -414,7 +415,9 @@ test("mobile layout keeps Boundary Interfaces navigation usable", async () => {
 
 test("existing entities, vocabularies and libraries are unaffected", async () => {
   const { page, errors, close } = await open();
-  assert.equal(await page.locator("#page-title").textContent(), "Geometry Library");
+  assert.equal(await page.locator("#page-title").textContent(), "CIVITA Browser");
+  await select(page, "geometry-library");
+  assert.match(await page.locator("#count").textContent(), /geometry types$/);
   for (const [id, file, count] of [["specimens", "specimens.schema.json", "properties"],
     ["reinforcement-components", "reinforcement_components.schema.json", "properties"],
     ["reinforcement-layouts", "reinforcement_layouts.schema.json", "properties"]]) {
@@ -449,6 +452,7 @@ test("mobile layout keeps Tests navigation usable", async () => {
 test("generic geometry companions use the SVG revision", async () => {
   const { page, close } = await open();
   try {
+    await select(page, "geometry-library");
     const card = page.locator("#entries details.entry").first();
     await expand(card);
     const svg = new URL(await card.locator("img.geometry-figure").getAttribute("src"));
@@ -476,6 +480,7 @@ test("Geometry Standards is a controlled vocabulary with nine terms linked to th
     assert.deepEqual(registration.libraries, ["geometry-library", "reinforcement-library"]);
     assert.deepEqual(registration.vocabularies, ["bar-designations", "geometry-standards"]);
     assert.doesNotMatch(registration.navigation, /Standardized Geometry Library/);
+    await select(page, "geometry-library");
     assert.equal(await page.locator("#count").textContent(), "8 geometry types");
 
     await select(page, "geometry-standards");
@@ -537,4 +542,164 @@ test("Geometry Standards is a controlled vocabulary with nine terms linked to th
   } finally {
     await close();
   }
+});
+
+// CIVITA-ADR-INF-0007 (BR-LP-01 to BR-LP-08): the general Overview is the default landing page.
+const OVERVIEW_SECTIONS = {
+  "Global Resources": [
+    ["Libraries", "Shared scientific definitions and parametrizations."],
+    ["Controlled Vocabularies", "Standardized scientific terminology and classifications."]
+  ],
+  "CIVITA Components": [
+    ["Experimental Database", "Experimental data structures and scientific definitions."],
+    ["Computational Database", "Computational models, parameters, and simulation data."],
+    ["Parameter Identification", "Model calibration methods and resources."],
+    ["Validation", "Scientific assessment of model predictive capabilities."],
+    ["Benchmarking", "Reference problems and computational comparisons."]
+  ]
+};
+const landingGroup = (page, label) => page.locator("#landing > section.landing-group").filter({
+  has: page.locator("> h2", { hasText: new RegExp("^" + label + "$") })
+});
+const landingSection = (page, label) => page.locator("#landing article.landing-section").filter({
+  has: page.locator("> h3", { hasText: new RegExp("^" + label + "$") })
+});
+
+test("Overview is the default landing page with the approved heading, sections and provenance", async () => {
+  const fetched = [];
+  const { page, errors, close } = await open();
+  page.on("request", (request) => fetched.push(request.url()));
+  assert.equal(await page.evaluate(() => [initialResource, selected.id, selected.kind]).then((v) => v.join()), "overview,overview,landing");
+  assert.equal(await page.title(), "Overview | CIVITA Browser");
+  assert.equal(await page.locator("#page-title").textContent(), "CIVITA Browser");
+  assert.equal(await page.locator("#expansion").textContent(), "Computational Infrastructure for Validation, Integration, Testing, and Assessment");
+  assert.equal(await page.locator("#description").textContent(), "Explore the scientific resources, definitions, and data structures underlying CIVITA.");
+  assert.equal(await page.locator("#breadcrumb").isHidden(), true);
+  // The Overview has no single source and loads no resource: no GitHub source, Refresh, catalog or status.
+  for (const id of ["#actions", "#catalog", "#overview", "#status-box", "#notice", "#metadata", "#conventions", "#associations"]) {
+    assert.equal(await page.locator(id).isHidden(), true, id);
+  }
+  assert.equal(await page.locator("#landing").isVisible(), true);
+
+  // Permanent first-level navigation item, current on the Overview.
+  const first = page.locator("#navigation > .nav-group").first();
+  assert.equal(await first.locator("button").textContent(), "Overview");
+  assert.equal(await first.locator("button").getAttribute("aria-current"), "page");
+  assert.deepEqual(await page.locator("#navigation > .nav-group > summary").allTextContents(), ["Global Resources", "CIVITA Components", "Applications"]);
+
+  // Global Resources and the five components, in the approved order, with the approved descriptions.
+  assert.deepEqual(await page.locator("#landing > section.landing-group > h2").allTextContents(), Object.keys(OVERVIEW_SECTIONS));
+  for (const [group, sections] of Object.entries(OVERVIEW_SECTIONS)) {
+    const block = landingGroup(page, group);
+    assert.deepEqual(await block.locator("article.landing-section > h3").allTextContents(), sections.map(([label]) => label), group);
+    assert.deepEqual(await block.locator("article.landing-section > .entry-description").allTextContents(), sections.map(([, text]) => text), group);
+  }
+
+  // Global categories list exactly the registered global resources.
+  const globals = await page.evaluate(() => [globalResources.library.map(({ label }) => label), globalResources.vocabulary.map(({ label }) => label)]);
+  assert.deepEqual(await landingSection(page, "Libraries").locator(".landing-links button").allTextContents(), globals[0]);
+  assert.deepEqual(await landingSection(page, "Controlled Vocabularies").locator(".landing-links button").allTextContents(), globals[1]);
+
+  // Every component shows Libraries, Controlled Vocabularies and Entities, including categories without published resources.
+  for (const [label] of OVERVIEW_SECTIONS["CIVITA Components"]) {
+    const card = landingSection(page, label);
+    assert.deepEqual(await card.locator("dt").allTextContents(), ["Libraries", "Controlled Vocabularies", "Entities"], label);
+    if (label !== "Experimental Database") {
+      assert.deepEqual(await card.locator("dd").allTextContents(), Array(3).fill("No published resources."), label);
+      assert.equal(await card.locator("button").count(), 0, label);
+    }
+  }
+  const experimental = landingSection(page, "Experimental Database");
+  const edbLabels = await page.evaluate(() => [experimentalResources.vocabulary.map(({ label }) => label),
+    experimentalResources.entity.map(({ label }) => label)]);
+  const rows = experimental.locator(".field-row");
+  assert.equal(await rows.nth(0).locator("dd").textContent(), "No published resources.");
+  assert.deepEqual(await rows.nth(1).locator("button").allTextContents(), edbLabels[0]);
+  assert.deepEqual(await rows.nth(2).locator("button").allTextContents(), edbLabels[1]);
+  assert.deepEqual(await experimental.locator("> h3 button").allTextContents(), ["Experimental Database"]);
+
+  // Every registered resource is reachable from the Overview, and no link points elsewhere.
+  const linked = (await page.locator("#landing button").allTextContents()).sort();
+  const registered = await page.evaluate(() => [...routes.values()].filter(({ kind }) => kind !== "landing").map(({ label }) => label).sort());
+  assert.deepEqual(linked, registered);
+
+  // Navigational content only: no counts, percentages or development statuses.
+  const text = await page.locator("#landing").textContent();
+  assert.doesNotMatch(text, /\d|%|planned|in progress|under development|coming soon|draft/i);
+  assert.equal(await page.locator("#landing .landing-provenance").textContent(),
+    "Scientific resources are retrieved at runtime from the authoritative CIVITA repositories on GitHub. Each resource links to its GitHub source.");
+  assert.deepEqual(fetched.filter((url) => url.endsWith(".json")), []);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("Overview sections navigate to their resources and the Overview item returns to the landing page", async () => {
+  const { page, errors, close } = await open();
+  const follow = async (section, label, id) => {
+    await landingSection(page, section).getByRole("button", { name: label, exact: true }).click();
+    await page.waitForFunction((target) => selected?.id === target && !request, id, { timeout: 30000 });
+    await settled(page);
+    assert.equal(await page.locator("#landing").isHidden(), true);
+    assert.equal(await page.locator("#actions").isVisible(), true);
+    assert.equal(await page.locator(`#navigation button[aria-current="page"]`).textContent(), label);
+    assert.equal(await page.locator(`#navigation button[aria-current="page"]`).isVisible(), true, label + " revealed in navigation");
+  };
+  const home = async () => {
+    await page.locator("#navigation > .nav-landing button").click();
+    await settled(page);
+    assert.equal(await page.evaluate(() => selected.id), "overview");
+    assert.equal(await page.locator("#page-title").textContent(), "CIVITA Browser");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "page-title");
+    for (const id of ["#landing", "#expansion"]) assert.equal(await page.locator(id).isVisible(), true, id);
+    for (const id of ["#actions", "#catalog", "#overview", "#status-box", "#notice", "#resource-links"]) assert.equal(await page.locator(id).isHidden(), true, id);
+  };
+
+  await follow("Libraries", "Geometry Library", "geometry-library");
+  assert.equal(await page.locator("#count").textContent(), "8 geometry types");
+  await home();
+  await follow("Controlled Vocabularies", "Geometry Standards", "geometry-standards");
+  assert.match(await page.locator("#count").textContent(), /terms$/);
+  await home();
+  await follow("Experimental Database", "Tests", "tests");
+  assert.equal(await page.locator("#count").textContent(), "14 properties");
+  assert.equal(await page.locator("#notice").isVisible(), true);
+  await home();
+  await follow("Experimental Database", "Boundary Interfaces", "boundary-interfaces");
+  assert.equal(await page.locator("#count").textContent(), "7 properties");
+  await home();
+  await follow("Experimental Database", "Structural Form Types", "structural_form_types");
+  await home();
+  await landingSection(page, "Experimental Database").locator("> h3 button").click();
+  await page.waitForFunction(() => selected?.id === "experimental-database" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.locator("#overview").isVisible(), true);
+  assert.match(await page.locator("#metadata").textContent(), /entities/);
+  await home();
+  // Selecting the current Overview again keeps it.
+  await page.locator("#navigation > .nav-landing button").click();
+  assert.equal(await page.evaluate(() => selected.id), "overview");
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("narrow layout opens the Overview and keeps its navigation usable", async () => {
+  const { page, errors, close } = await open({}, { width: 390, height: 844 });
+  assert.equal(await page.locator("#page-title").textContent(), "CIVITA Browser");
+  assert.equal(await page.locator("#navigation").isHidden(), true);
+  assert.equal(await page.locator("#landing").isVisible(), true);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  const widths = await page.locator("#landing article.landing-section").evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().right));
+  assert.ok(widths.every((right) => right <= 390), widths.join());
+  await landingSection(page, "Experimental Database").getByRole("button", { name: "Specimens", exact: true }).click();
+  await page.waitForFunction(() => selected?.id === "specimens" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.match(await page.locator("#count").textContent(), /properties$/);
+  await page.locator("#navigation-toggle").click();
+  await page.locator("#navigation > .nav-landing button").click();
+  await settled(page);
+  assert.equal(await page.locator("#navigation").isHidden(), true);
+  assert.equal(await page.locator("#landing").isVisible(), true);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  assert.deepEqual(errors, []);
+  await close();
 });

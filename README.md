@@ -2,6 +2,8 @@
 
 CIVITA Browser provides read-only navigation and inspection of CIVITA scientific JSON. Global Resources contains Libraries and Controlled Vocabularies. Each of the five CIVITA components has Libraries, Controlled Vocabularies, and Entities. Each published resource links to its authoritative GitHub source.
 
+The Browser opens on **Overview**, a permanent first-level navigation item (CIVITA-ADR-INF-0007). It presents Global Resources and the five components in the approved order, lists the resources registered in the navigation configuration as direct links, and keeps categories without published resources visible. It holds no scientific definitions, counts or development statuses. In the Website, `/explore` and `/explore#overview` open the Overview, and unknown resource fragments resolve to it.
+
 ## Open locally
 
 Clone this repository or download [`civita-browser.html`](civita-browser.html), then open the HTML file in a modern web browser. An internet connection is required to retrieve the current resources from GitHub.
