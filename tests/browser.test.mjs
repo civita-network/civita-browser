@@ -895,7 +895,7 @@ test("entity pages give access to associated vocabularies, libraries and related
       "Superplasticizer Types", "Water Reducer Types", "Air Entrainment Types", "Rheology Modifier Types",
       "Hydration Accelerator Types", "Fiber Types"]]],
     "geometries": [["Controlled vocabularies", ["Geometry Standards"]], ["Libraries", ["Geometry Library"]]],
-    "reinforcement-layouts": [["Related entities", ["Reinforcement Components", "Geometries"]]],
+    "reinforcement-layouts": [["Related entities", ["Geometries", "Reinforcement Components"]]],
     "reinforcement-materials": [["Controlled vocabularies", ["Reinforcement Material Types"]]],
     "reinforcement-components": [["Controlled vocabularies", ["Bar Designations"]], ["Libraries", ["Reinforcement Library"]]],
     "specimens": [["Controlled vocabularies", ["Structural Form Types"]],
@@ -931,6 +931,29 @@ test("entity pages give access to associated vocabularies, libraries and related
   await settled(page);
   assert.match(await page.locator("#count").textContent(), /geometry types$/);
   assert.equal(await page.locator("#breadcrumb").textContent(), "Global ResourcesLibraries");
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("related entities on every entity page follow the database hierarchy order", async () => {
+  // BR-ORG-12 regression: Related entities are listed in the order of database_hierarchy.json.
+  const { page, errors, close } = await open();
+  const root = hierarchy.source_association.source_entity;
+  const order = [root, ...hierarchy.database_hierarchy[root].children];
+  const entities = await page.evaluate(() => experimentalResources.entity.map(({ id, label, hierarchyKey }) => ({ id, label, hierarchyKey })));
+  const rank = new Map(entities.map(({ label, hierarchyKey }) => [label, order.indexOf(hierarchyKey)]));
+  let checked = 0;
+  for (const { id } of entities) {
+    await select(page, id);
+    const group = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related entities" });
+    if (!await group.count()) continue;
+    const labels = await group.locator("button").allTextContents();
+    const ranks = labels.map((label) => rank.get(label));
+    assert.ok(ranks.every((value) => value >= 0), id);
+    assert.deepEqual(ranks, [...ranks].sort((first, second) => first - second), id + ": " + labels.join(", "));
+    checked++;
+  }
+  assert.equal(checked, 4);
   assert.deepEqual(errors, []);
   await close();
 });
