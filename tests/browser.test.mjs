@@ -1,11 +1,11 @@
 // Regression tests for the standalone Browser with Playwright and Chromium.
 // Experimental Database Schema files are served from a local checkout (CIVITA_EXPERIMENTAL_SCHEMA_DIR, default
 // ../civita-experimental-database-schema); every other resource is fetched from GitHub. Test Types is published with its
-// first approved definition (CIVITA-ADR-EDB-0015); Conditioning Types is not publicly registered (CIVITA-ADR-EDB-0012
-// publication clarification), nor is Boundary Interface Types (CIVITA-ADR-EDB-0014, BI-17); the draft Tests and Boundary
-// Interfaces entities are. The generic vocabulary capabilities are exercised on a temporary copy of the page that registers
-// the unpublished vocabularies for the test only, with the schema repository's synthetic regression fixture replacing the
-// Tests resources inside the test.
+// first approved definition (CIVITA-ADR-EDB-0015); Conditioning Types and Conditioning Purposes are published with their
+// approved terms (CIVITA-ADR-EDB-0016). Boundary Interface Types is not publicly registered (CIVITA-ADR-EDB-0014, BI-17);
+// the draft Tests and Boundary Interfaces entities are. The generic vocabulary capabilities are exercised on a temporary
+// copy of the page that registers the unpublished vocabulary for the test only, with the schema repository's synthetic
+// regression fixture replacing the Tests resources inside the test.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -24,21 +24,21 @@ const testsSchema = JSON.parse(readSchemaFile("tests.schema.json"));
 const interfacesSchema = JSON.parse(readSchemaFile("boundary_interfaces.schema.json"));
 const pageSource = readFileSync(new URL("civita-browser.html", root), "utf8");
 const page_url = pathToFileURL(new URL("civita-browser.html", root).pathname).href;
-const unpublished = ["conditioning_types", "boundary_interface_types"];
+const unpublished = ["boundary_interface_types"];
 const documentationRaw = "https://raw.githubusercontent.com/civita-network/civita-documentation/main/";
 const approvedTestTypes = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/test_types.json")).entries;
+const conditioningTypes = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/conditioning_types.json"));
+const conditioningPurposes = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/conditioning_purposes.json"));
 
-// Test-only page copy registering the two unpublished vocabularies with the generic options.
+// Test-only page copy registering the unpublished vocabulary with the generic options.
 const registrationAnchor = '        ["water_reducer_types", "Water Reducer Types"],\n';
 // Navigation lists a vocabulary under the entities associated with it (CIVITA-ADR-INF-0008), so the test-only copy also
 // associates each test-only vocabulary with the entity whose schema references it, in schema order.
 const associationAnchors = [
-  ['          vocabularies: ["test_types"],\n', '          vocabularies: ["test_types", "conditioning_types"],\n'],
   ['          hierarchyKey: "boundary_interfaces",\n',
     '          hierarchyKey: "boundary_interfaces",\n          vocabularies: ["boundary_interface_types"],\n']
 ];
-const testOnlyRegistrations = '        ["boundary_interface_types", "Boundary Interface Types", "boundary_interface_types", { definitionField: "schema", emptyNotice: "Test-only empty notice.", related: ["boundary-interfaces"] }],\n' +
-  '        ["conditioning_types", "Conditioning Types", "conditioning_types", { emptyNotice: "Test-only empty notice.", related: ["tests"] }],\n';
+const testOnlyRegistrations = '        ["boundary_interface_types", "Boundary Interface Types", "boundary_interface_types", { definitionField: "schema", emptyNotice: "Test-only empty notice.", related: ["boundary-interfaces"] }],\n';
 let scratch;
 let testOnlyUrl;
 
@@ -105,7 +105,7 @@ async function expand(card) {
   return card.locator("> .entry-body");
 }
 
-test("navigation registers Tests after Specimens with Test Types, without unpublished vocabularies or legacy Tests resources", async () => {
+test("navigation registers Tests after Specimens with its three vocabularies, without unpublished vocabularies or legacy Tests resources", async () => {
   const { page, errors, close } = await open();
   const ids = await page.evaluate(() => {
     const collected = [];
@@ -126,17 +126,20 @@ test("navigation registers Tests after Specimens with Test Types, without unpubl
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
   assert.deepEqual(entities.slice(-3), ["Specimens", "Tests", "Boundary Interfaces"]);
   const vocabularies = await page.evaluate(() => experimentalResources.vocabulary.map(({ id, label }) => id + " " + label));
-  assert.equal(vocabularies.some((item) => /conditioning_types|boundary_interface_types|Conditioning Types|Boundary Interface Types/.test(item)), false);
+  assert.equal(vocabularies.some((item) => /boundary_interface_types|Boundary Interface Types/.test(item)), false);
   assert.equal(vocabularies.filter((item) => /test_types|Test Types/.test(item)).join(), "test_types Test Types");
-  assert.ok(ids.includes("test_types"));
+  assert.equal(vocabularies.filter((item) => /conditioning|Conditioning/.test(item)).join(),
+    "conditioning_types Conditioning Types,conditioning_purposes Conditioning Purposes");
+  for (const id of ["test_types", "conditioning_types", "conditioning_purposes"]) assert.ok(ids.includes(id), id);
   const labels = await page.locator("#navigation").textContent();
-  for (const label of ["Conditioning Types", "Boundary Interface Types"]) assert.equal(labels.includes(label), false, label);
-  assert.equal(await page.locator("#tree-tests [data-kind=\"vocabulary\"]").allTextContents().then((items) => items.join()), "Test Types");
+  assert.equal(labels.includes("Boundary Interface Types"), false);
+  assert.deepEqual(await page.locator("#tree-tests [data-kind=\"vocabulary\"]").allTextContents(),
+    ["Test Types", "Conditioning Types", "Conditioning Purposes"]);
   const paths = await page.evaluate(() => [...routes.values()].map((route) => route.source?.path ?? ""));
-  assert.equal(paths.filter((path) => path.endsWith("test_types.json")).join(), "concrete-experimental-database-vocab/test_types.json");
-  for (const file of ["conditioning_types.json", "boundary_interface_types.json"]) {
-    assert.equal(paths.some((path) => path.endsWith(file)), false, file);
+  for (const file of ["test_types.json", "conditioning_types.json", "conditioning_purposes.json"]) {
+    assert.equal(paths.filter((path) => path.endsWith("/" + file)).join(), "concrete-experimental-database-vocab/" + file);
   }
+  assert.equal(paths.some((path) => path.endsWith("boundary_interface_types.json")), false);
   for (const legacy of ["test_types_library", "curing_conditions", "tests_schema", "observed_mechanisms",
     "thermal_boundary_conditions", "hygral_boundary_conditions", "devices_and_supports"]) {
     assert.equal(paths.some((path) => path.includes(legacy)), false, legacy);
@@ -160,8 +163,8 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
   assert.equal(await notice.isVisible(), true);
   for (const phrase of ["approved", "infrastructure is implemented", "progressive scientific development",
     "unconfined_compression (CIVITA-ADR-EDB-0015)", "validated locally against the schema",
-    "experimental record ingestion are not yet available", "Conditioning Types vocabulary",
-    "published separately after its scientific approval", "not a formal release"]) {
+    "experimental record ingestion are not yet available", "Conditioning Types and Conditioning Purposes vocabularies",
+    "(CIVITA-ADR-EDB-0016) are approved and published", "not a formal release"]) {
     assert.ok((await notice.textContent()).includes(phrase), phrase);
   }
   for (const key of properties) {
@@ -174,12 +177,11 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
   }
   assert.ok((await entry(page.locator("#entries"), "age_days").locator(".identifier").allTextContents()).includes("days"));
 
-  // Related entities contain only published routes; Test Types is the only associated vocabulary.
+  // Related entities contain only published routes; the associated vocabularies follow the schema references.
   const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related entities" });
   assert.deepEqual(await related.locator("button").allTextContents(), ["Specimens"]);
   const vocabularyLinks = page.locator("#resource-links .resource-link-group").filter({ hasText: "Controlled vocabularies" });
-  assert.deepEqual(await vocabularyLinks.locator("button").allTextContents(), ["Test Types"]);
-  assert.equal(await page.locator("#resource-links").textContent().then((text) => /Conditioning Types/.test(text)), false);
+  assert.deepEqual(await vocabularyLinks.locator("button").allTextContents(), ["Test Types", "Conditioning Types", "Conditioning Purposes"]);
 
   // The registered vocabulary reference lists its admissible terms; the fail-closed source placeholder is explained.
   const testType = await expand(entry(page.locator("#entries"), "test_type"));
@@ -208,9 +210,25 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
     assert.ok(badges.includes(unit) && badges.includes("Optional"), key);
   }
   assert.ok((await entry(nested, "conditioning_type").locator(".identifier").allTextContents()).includes("Required"));
-  const conditioningType = await expand(entry(nested, "conditioning_type"));
-  assert.equal(await conditioningType.locator("details.linked-terms").count(), 0);
-  assert.ok((await conditioningType.textContent()).includes("conditioning_types.json"));
+  // The standard and its compliance statement require each other; the reported edition only requires the standard.
+  for (const [key, expected] of [["conditioning_standard", "Conditional"], ["conditioning_standard_compliance", "Conditional"],
+    ["conditioning_standard_edition", "Optional"], ["conditioning_purpose", "Optional"], ["parameters", "Optional"]]) {
+    assert.ok((await entry(nested, key).locator(".identifier").allTextContents()).includes(expected), key);
+  }
+  for (const [key, vocabulary] of [["conditioning_type", conditioningTypes], ["conditioning_purpose", conditioningPurposes]]) {
+    let card = await expand(entry(nested, key));
+    if (key === "conditioning_purpose") {
+      // An array property: the vocabulary reference belongs to its items.
+      const items = card.locator("> details.nested-schema").filter({ hasText: "Items" }).first();
+      await items.locator("> summary").click();
+      card = items;
+    }
+    assert.ok((await card.textContent()).includes(vocabulary.vocabulary_name + ".json"), key);
+    const linked = card.locator("details.linked-terms").first();
+    await linked.locator("> summary").click();
+    await linked.locator(".entry-count", { hasText: /term/ }).waitFor();
+    assert.deepEqual(await linked.locator("li").allTextContents(), vocabulary.entries.map(({ term }) => term), key);
+  }
   const humidity = await expand(entry(nested, "relative_humidity_percent"));
   assert.match(await humidity.textContent(), /Maximum\s*100/);
   assert.deepEqual(errors, []);
@@ -220,7 +238,7 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
 test("previous vocabulary deep links fall back like any unknown resource", async () => {
   const { page, errors, close } = await open();
   const fallback = await page.evaluate((ids) => ids.map((id) => (routes.get(id) ?? routes.get(initialResource)).id), unpublished);
-  assert.deepEqual(fallback, ["overview", "overview"]);
+  assert.deepEqual(fallback, ["overview"]);
   assert.equal(await page.locator("#page-title").textContent(), "CIVITA Browser");
   assert.deepEqual(errors, []);
   await close();
@@ -414,6 +432,99 @@ const BI_DEFINITION = "A Boundary Interface represents a physical interface thro
   "specimen and its external environment are established, controlled, or restricted during testing. It may involve a distinct " +
   "physical component, a surrounding medium, or a treated or exposed specimen surface. Its interface function does not provide measurements.";
 const BI_PROPERTIES = ["boundary_interface_id", "source_id", "test_id", "boundary_interface_type", "parameters", "supporting_files", "notes"];
+
+// CIVITA-ADR-EDB-0016: Conditioning Types and Conditioning Purposes are reached through Experimental Database, Tests.
+test("Conditioning Types shows the approved types with criteria, aliases, parameters, purposes and standards", async () => {
+  const { page, errors, close } = await open();
+  await page.evaluate(() => revealInNavigation(routes.get("tests")));
+  await page.locator('button.tree-toggle[aria-controls="tree-tests"]').click();
+  await page.locator("#tree-tests button", { hasText: /^Conditioning Types$/ }).click();
+  await page.waitForFunction(() => selected?.id === "conditioning_types" && !request, null, { timeout: 30000 });
+  await settled(page);
+  const entries = conditioningTypes.entries;
+  assert.deepEqual(entries.map(({ term }) => term), ["air_exposure", "sealed_storage", "water_immersion", "surface_wetting", "unspecified"]);
+  assert.equal(await page.locator("#page-title").textContent(), "Conditioning Types");
+  assert.equal(await page.locator("#count").textContent(), "5 terms");
+  assert.equal(await page.locator("#notice").isHidden(), true);
+  assert.match(await page.locator("#metadata").textContent(), /civita\.experimental\.conditioning_types/);
+  assert.deepEqual(await page.locator("#entries details.entry .entry-title").allTextContents(), entries.map(({ display_name }) => display_name));
+  // An alias finds its canonical types; an ambiguous alias finds every type that shares it.
+  await page.fill("#search", "standard_moist_curing");
+  assert.deepEqual(await page.locator("#entries details.entry:visible .entry-title").allTextContents(),
+    entries.filter(({ aliases }) => aliases.some(({ alias }) => alias === "standard_moist_curing")).map(({ display_name }) => display_name));
+  await page.fill("#search", "membrane_curing");
+  assert.equal(await page.locator("#count").textContent(), "1 of 5 terms");
+  await page.fill("#search", "");
+
+  for (const item of entries) {
+    const body = await expand(entry(page.locator("#entries"), item.display_name));
+    assert.ok((await entry(page.locator("#entries"), item.display_name).locator("> summary").textContent()).includes(item.definition), item.term);
+    const text = await body.textContent();
+    for (const sentence of [...item.includes, ...item.excludes, ...item.interpretation, item.temperature_interpretation]) {
+      assert.ok(text.includes(sentence), item.term + ": " + sentence);
+    }
+    for (const { alias, ambiguous } of item.aliases) {
+      const card = body.locator(".object-card").filter({ has: page.locator("dd", { hasText: new RegExp("^" + alias + "$") }) });
+      assert.equal(await card.count(), 1, alias);
+      assert.deepEqual(await card.locator("dd").allTextContents(), [alias, String(ambiguous)], alias);
+    }
+    for (const parameter of item.parameters) {
+      assert.ok(text.includes(parameter.name) && text.includes(parameter.description), parameter.name);
+      for (const value of parameter.values ?? []) assert.ok(text.includes(value.value) && text.includes(value.definition), value.value);
+    }
+    for (const purpose of item.typical_purposes) assert.ok(text.includes(purpose), item.term + " " + purpose);
+    for (const standard of item.applicable_standards) assert.ok(text.includes(standard), item.term + " " + standard);
+  }
+  // File-level conventions and the conditioning standards catalogue with its verification records.
+  assert.equal(await page.locator("#conventions-title").textContent(), "Vocabulary conventions and conditioning standards");
+  const notes = await page.locator("#conventions-content").textContent();
+  for (const [designation, record] of Object.entries(conditioningTypes.conditioning_standards)) {
+    assert.ok(notes.includes(designation) && notes.includes(record.status) && notes.includes(record.current_edition_at_verification), designation);
+    if (record.verification_limitations) assert.ok(notes.includes(record.verification_limitations), designation);
+  }
+  assert.ok(notes.includes(conditioningTypes.conventions.typical_purposes));
+  // Related resources: the Tests entity and the Conditioning Purposes vocabulary.
+  assert.deepEqual(await page.locator("#resource-links button").allTextContents(), ["Tests", "Conditioning Purposes"]);
+  assert.equal((await page.locator("body").textContent()).includes("synthetic"), false);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("Conditioning Purposes shows the nine approved purposes without aliases", async () => {
+  const { page, errors, close } = await open();
+  await select(page, "conditioning_purposes");
+  const entries = conditioningPurposes.entries;
+  assert.equal(entries.length, 9);
+  assert.equal(await page.locator("#page-title").textContent(), "Conditioning Purposes");
+  assert.equal(await page.locator("#count").textContent(), "9 terms");
+  assert.deepEqual(await page.locator("#entries details.entry .entry-title").allTextContents(), entries.map(({ display_name }) => display_name));
+  for (const item of entries) {
+    const card = entry(page.locator("#entries"), item.display_name);
+    assert.ok((await card.locator("> summary").textContent()).includes(item.definition), item.term);
+    assert.ok(entries.every((value) => !("aliases" in value)), item.term);
+  }
+  assert.deepEqual(await page.locator("#resource-links button").allTextContents(), ["Tests", "Conditioning Types"]);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("mobile layout keeps the conditioning vocabularies usable", async () => {
+  const { page, errors, close } = await open({}, { width: 390, height: 844 });
+  await page.locator("#navigation-toggle").click();
+  await page.locator('button.tree-toggle[aria-controls="tree-experimental-database"]').click();
+  await page.locator('button.tree-toggle[aria-controls="tree-tests"]').click();
+  await page.locator("#tree-tests button", { hasText: /^Conditioning Types$/ }).click();
+  await page.waitForFunction(() => selected?.id === "conditioning_types" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.locator("#navigation").isHidden(), true);
+  await expand(entry(page.locator("#entries"), "Water Immersion"));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await select(page, "conditioning_purposes");
+  assert.equal(await page.locator("#count").textContent(), "9 terms");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  assert.deepEqual(errors, []);
+  await close();
+});
 
 test("Boundary Interfaces is registered as an Experimental Database entity with an authoritative GitHub source", async () => {
   const { page, errors, close } = await open();
@@ -870,7 +981,8 @@ function schemaVocabularyPaths(value, found = []) {
   return found;
 }
 // Published resource inventory before the reorganization (Browser 2e361c4): identifier, kind and authoritative source;
-// test_types was added with its first approved definition (CIVITA-ADR-EDB-0015).
+// test_types was added with its first approved definition (CIVITA-ADR-EDB-0015), conditioning_types and
+// conditioning_purposes with their approved terms (CIVITA-ADR-EDB-0016).
 const BASELINE_INVENTORY = {
   "overview": ["landing", null],
   "geometry-library": ["library", "civita-schema:libraries/geometry/geometry_library.json"],
@@ -880,7 +992,8 @@ const BASELINE_INVENTORY = {
   "experimental-database": ["overview", "civita-experimental-database-schema:database_hierarchy.json"],
   ...Object.fromEntries(["aggregate_types", "air_entrainment_types", "cement_types", "fiber_types", "fly_ash_classes",
     "hydration_accelerator_types", "materials_class", "reinforcement_material_types", "rheology_modifier_types",
-    "structural_form_types", "superplasticizer_types", "water_reducer_types", "test_types"].map((id) =>
+    "structural_form_types", "superplasticizer_types", "water_reducer_types", "test_types", "conditioning_types",
+    "conditioning_purposes"].map((id) =>
     [id, ["vocabulary", "civita-experimental-database-schema:" + vocabularyFolder + id + ".json"]])),
   "source-types": ["vocabulary", "civita-experimental-database-schema:" + vocabularyFolder + "source_types.json"],
   ...Object.fromEntries(["boundary_interfaces", "geometries", "keywords", "literature_sources", "material_batches",
@@ -1037,7 +1150,7 @@ test("entity pages give access to associated vocabularies, libraries and related
     "reinforcement-components": [["Controlled vocabularies", ["Bar Designations"]], ["Libraries", ["Reinforcement Library"]]],
     "specimens": [["Controlled vocabularies", ["Structural Form Types"]],
       ["Related entities", ["Material Batches", "Geometries", "Reinforcement Layouts", "Printing Variables"]]],
-    "tests": [["Controlled vocabularies", ["Test Types"]], ["Related entities", ["Specimens"]]],
+    "tests": [["Controlled vocabularies", ["Test Types", "Conditioning Types", "Conditioning Purposes"]], ["Related entities", ["Specimens"]]],
     "boundary-interfaces": [["Related entities", ["Tests"]]]
   };
   for (const id of await page.evaluate(() => experimentalResources.entity.map(({ id }) => id))) {
