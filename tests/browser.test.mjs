@@ -27,6 +27,12 @@ const unpublished = ["test_types", "conditioning_types", "boundary_interface_typ
 
 // Test-only page copy registering the two unpublished vocabularies with the generic options.
 const registrationAnchor = '        ["water_reducer_types", "Water Reducer Types"]\n';
+// Navigation lists a vocabulary under the entities associated with it (CIVITA-ADR-INF-0008), so the test-only copy also
+// associates each test-only vocabulary with the entity whose schema references it.
+const associationAnchors = [
+  ['          hierarchyKey: "tests",\n', '          vocabularies: ["test_types", "conditioning_types"],\n'],
+  ['          hierarchyKey: "boundary_interfaces",\n', '          vocabularies: ["boundary_interface_types"],\n']
+];
 const testOnlyRegistrations = '        ["boundary_interface_types", "Boundary Interface Types", "boundary_interface_types", { definitionField: "schema", emptyNotice: "Test-only empty notice.", related: ["boundary-interfaces"] }],\n' +
   '        ["conditioning_types", "Conditioning Types", "conditioning_types", { emptyNotice: "Test-only empty notice.", related: ["tests"] }],\n' +
   '        ["test_types", "Test Types", "test_types", { definitionField: "schema", emptyNotice: "Test-only empty notice.", related: ["tests"] }],\n';
@@ -39,7 +45,12 @@ before(async () => {
   assert.equal(pageSource.split(registrationAnchor).length, 2);
   scratch = mkdtempSync(join(tmpdir(), "civita-browser-test-"));
   const file = join(scratch, "civita-browser.html");
-  writeFileSync(file, pageSource.replace(registrationAnchor, testOnlyRegistrations + registrationAnchor));
+  let copy = pageSource.replace(registrationAnchor, testOnlyRegistrations + registrationAnchor);
+  for (const [anchor, association] of associationAnchors) {
+    assert.equal(copy.split(anchor).length, 2, anchor);
+    copy = copy.replace(anchor, anchor + association);
+  }
+  writeFileSync(file, copy);
   testOnlyUrl = pathToFileURL(file).href;
 });
 after(async () => {
@@ -110,7 +121,7 @@ test("navigation registers Tests after Specimens, without unpublished vocabulari
     assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
   }
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
-  assert.deepEqual(entities.slice(-2), ["Specimens", "Tests"]);
+  assert.deepEqual(entities.slice(-3), ["Specimens", "Tests", "Boundary Interfaces"]);
   const vocabularies = await page.evaluate(() => experimentalResources.vocabulary.map(({ id, label }) => id + " " + label));
   assert.equal(vocabularies.some((item) => /test_types|conditioning_types|boundary_interface_types|Test Types|Conditioning Types|Boundary Interface Types/.test(item)), false);
   const labels = await page.locator("#navigation").textContent();
@@ -154,10 +165,10 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
   }
   assert.ok((await entry(page.locator("#entries"), "age_days").locator(".identifier").allTextContents()).includes("days"));
 
-  // Related resources contain only published routes.
-  const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related resources" });
+  // Related entities contain only published routes; the unregistered vocabularies have no link group.
+  const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related entities" });
   assert.deepEqual(await related.locator("button").allTextContents(), ["Specimens"]);
-  assert.equal(await page.locator("#resource-links").textContent().then((text) => /Test Types|Conditioning Types/.test(text)), false);
+  assert.equal(await page.locator("#resource-links").textContent().then((text) => /Test Types|Conditioning Types|Controlled vocabularies/.test(text)), false);
 
   // The vocabulary reference is kept as a link to the authoritative repository file, without a Browser view.
   const testType = await expand(entry(page.locator("#entries"), "test_type"));
@@ -278,11 +289,11 @@ test("Boundary Interfaces is registered as an Experimental Database entity with 
     path: "boundary_interfaces.schema.json" });
   assert.equal(route.kind, "entity");
   assert.equal(route.label, "Boundary Interfaces");
-  assert.deepEqual(route.ancestors, ["CIVITA Components", "Experimental Database", "Entities"]);
+  assert.deepEqual(route.ancestors, ["CIVITA Components", "Experimental Database"]);
   assert.deepEqual(route.related, ["tests"]);
+  // Hierarchy order (CIVITA-ADR-INF-0008, BR-ORG-12): Boundary Interfaces is the last registered child of literature_sources.
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
-  assert.equal(entities[0], "Boundary Interfaces");
-  assert.deepEqual(entities, [...entities].sort());
+  assert.equal(entities.at(-1), "Boundary Interfaces");
   assert.equal(entities.length, 11);
   const ids = await page.evaluate(() => [...routes.keys()]);
   assert.equal(ids.filter((id) => /boundary/.test(id)).join(), "boundary-interfaces");
@@ -307,7 +318,7 @@ test("Boundary Interfaces entity shows the seven common properties, draft status
   assert.deepEqual(Object.keys(interfacesSchema.properties), BI_PROPERTIES);
   assert.equal(await page.locator("#page-title").textContent(), "Boundary Interfaces");
   assert.equal(await page.title(), "Boundary Interfaces | CIVITA Browser");
-  assert.equal(await page.locator("#breadcrumb").textContent(), "CIVITA ComponentsExperimental DatabaseEntities");
+  assert.equal(await page.locator("#breadcrumb").textContent(), "CIVITA ComponentsExperimental Database");
   assert.equal(await page.locator("#count").textContent(), "7 properties");
   assert.deepEqual(await page.locator("#entries > details.entry .entry-title").allTextContents(), BI_PROPERTIES);
   const description = await page.locator("#description").textContent();
@@ -350,10 +361,10 @@ test("Boundary Interfaces entity shows the seven common properties, draft status
     "https://github.com/civita-network/civita-experimental-database-schema/blob/main/concrete-experimental-database-vocab/boundary_interface_types.json");
   assert.equal(await type.locator("details.linked-terms").count(), 0);
 
-  // Related resources: the parent Test only, without the unpublished vocabulary.
-  const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related resources" });
+  // Related entities: the parent Test only, without the unpublished vocabulary.
+  const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related entities" });
   assert.deepEqual(await related.locator("button").allTextContents(), ["Tests"]);
-  assert.equal(/Boundary Interface Types/.test(await page.locator("#resource-links").textContent()), false);
+  assert.equal(/Boundary Interface Types|Controlled vocabularies/.test(await page.locator("#resource-links").textContent()), false);
   assert.equal(/synthetic|platen|bearing_pad|moisture_sealing/i.test(await page.locator("main").textContent()), false);
   await related.getByRole("button", { name: "Tests", exact: true }).click();
   await page.waitForFunction(() => selected?.id === "tests" && !request, null, { timeout: 30000 });
@@ -600,27 +611,32 @@ test("Overview is the default landing page with the approved heading, sections a
   assert.deepEqual(await landingSection(page, "Libraries").locator(".landing-links button").allTextContents(), globals[0]);
   assert.deepEqual(await landingSection(page, "Controlled Vocabularies").locator(".landing-links button").allTextContents(), globals[1]);
 
-  // Every component shows Libraries, Controlled Vocabularies and Entities, including categories without published resources.
-  for (const [label] of OVERVIEW_SECTIONS["CIVITA Components"]) {
+  // The other components keep Libraries, Controlled Vocabularies and Entities, including categories without published resources.
+  for (const [label] of OVERVIEW_SECTIONS["CIVITA Components"].slice(1)) {
     const card = landingSection(page, label);
     assert.deepEqual(await card.locator("dt").allTextContents(), ["Libraries", "Controlled Vocabularies", "Entities"], label);
-    if (label !== "Experimental Database") {
-      assert.deepEqual(await card.locator("dd").allTextContents(), Array(3).fill("No published resources."), label);
-      assert.equal(await card.locator("button").count(), 0, label);
-    }
+    assert.deepEqual(await card.locator("dd").allTextContents(), Array(3).fill("No published resources."), label);
+    assert.equal(await card.locator("button").count(), 0, label);
   }
+  // CIVITA-ADR-INF-0008: the Experimental Database section opens the Database Hierarchy and lists the entities in hierarchy
+  // order, each with its associated vocabularies, without the former resource-type categories.
   const experimental = landingSection(page, "Experimental Database");
-  const edbLabels = await page.evaluate(() => [experimentalResources.vocabulary.map(({ label }) => label),
-    experimentalResources.entity.map(({ label }) => label)]);
-  const rows = experimental.locator(".field-row");
-  assert.equal(await rows.nth(0).locator("dd").textContent(), "No published resources.");
-  assert.deepEqual(await rows.nth(1).locator("button").allTextContents(), edbLabels[0]);
-  assert.deepEqual(await rows.nth(2).locator("button").allTextContents(), edbLabels[1]);
+  assert.equal(await experimental.locator("dt").count(), 0);
   assert.deepEqual(await experimental.locator("> h3 button").allTextContents(), ["Experimental Database"]);
+  assert.deepEqual(await experimental.locator(".landing-hierarchy button").evaluateAll((nodes) => nodes.map((node) => [node.textContent, node.dataset.resource])),
+    [["Database hierarchy", "experimental-database"]]);
+  const configured = await page.evaluate(() => experimentalResources.entity.map(({ id, vocabularies = [] }) => [id, vocabularies]));
+  const items = experimental.locator(".landing-entities > li");
+  assert.equal(await items.count(), configured.length);
+  for (const [index, [id, vocabularies]] of configured.entries()) {
+    const item = items.nth(index);
+    assert.deepEqual(await item.locator("> button").evaluateAll((nodes) => nodes.map((node) => node.dataset.resource)), [id]);
+    assert.deepEqual(await item.locator(".landing-links button").evaluateAll((nodes) => nodes.map((node) => node.dataset.resource)), vocabularies, id);
+  }
 
   // Every registered resource is reachable from the Overview, and no link points elsewhere.
-  const linked = (await page.locator("#landing button").allTextContents()).sort();
-  const registered = await page.evaluate(() => [...routes.values()].filter(({ kind }) => kind !== "landing").map(({ label }) => label).sort());
+  const linked = [...new Set(await page.locator("#landing button").evaluateAll((nodes) => nodes.map((node) => node.dataset.resource)))].sort();
+  const registered = await page.evaluate(() => [...routes.values()].filter(({ kind }) => kind !== "landing").map(({ id }) => id).sort());
   assert.deepEqual(linked, registered);
 
   // Navigational content only: no counts, percentages or development statuses.
@@ -699,6 +715,290 @@ test("narrow layout opens the Overview and keeps its navigation usable", async (
   await settled(page);
   assert.equal(await page.locator("#navigation").isHidden(), true);
   assert.equal(await page.locator("#landing").isVisible(), true);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+// CIVITA-ADR-INF-0008 (BR-ORG-01 to BR-ORG-12): entity-centered Experimental Database organization.
+const hierarchy = JSON.parse(readSchemaFile("database_hierarchy.json"));
+const vocabularyFolder = "concrete-experimental-database-vocab/";
+function schemaVocabularyPaths(value, found = []) {
+  if (Array.isArray(value)) value.forEach((item) => schemaVocabularyPaths(item, found));
+  else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "x-civita-vocabulary" && typeof item === "string") { if (!found.includes(item)) found.push(item); }
+      else schemaVocabularyPaths(item, found);
+    }
+  }
+  return found;
+}
+// Published resource inventory before the reorganization (Browser 2e361c4): identifier, kind and authoritative source.
+const BASELINE_INVENTORY = {
+  "overview": ["landing", null],
+  "geometry-library": ["library", "civita-schema:libraries/geometry/geometry_library.json"],
+  "reinforcement-library": ["library", "civita-schema:libraries/reinforcements/reinforcement_library.json"],
+  "bar-designations": ["vocabulary", "civita-schema:libraries/reinforcements/bar_designations.json"],
+  "geometry-standards": ["vocabulary", "civita-schema:libraries/geometry/geometry_standards.json"],
+  "experimental-database": ["overview", "civita-experimental-database-schema:database_hierarchy.json"],
+  ...Object.fromEntries(["aggregate_types", "air_entrainment_types", "cement_types", "fiber_types", "fly_ash_classes",
+    "hydration_accelerator_types", "materials_class", "reinforcement_material_types", "rheology_modifier_types",
+    "structural_form_types", "superplasticizer_types", "water_reducer_types"].map((id) =>
+    [id, ["vocabulary", "civita-experimental-database-schema:" + vocabularyFolder + id + ".json"]])),
+  "source-types": ["vocabulary", "civita-experimental-database-schema:" + vocabularyFolder + "source_types.json"],
+  ...Object.fromEntries(["boundary_interfaces", "geometries", "keywords", "literature_sources", "material_batches",
+    "printing_variables", "reinforcement_components", "reinforcement_layouts", "reinforcement_materials", "specimens", "tests"].map((key) =>
+    [key.replace(/_/g, "-"), ["entity", "civita-experimental-database-schema:" + key + ".schema.json"]]))
+};
+
+test("published resource inventory, identifiers, sources and draft notices are unchanged by the reorganization", async () => {
+  const { page, errors, close } = await open();
+  const inventory = await page.evaluate(() => Object.fromEntries([...routes.values()].map((route) =>
+    [route.id, [route.kind, route.source ? route.source.repository + ":" + route.source.path : null]])));
+  assert.deepEqual(inventory, BASELINE_INVENTORY);
+  const notices = await page.evaluate(() => [...routes.values()].filter((route) => route.notice).map((route) => route.id).sort());
+  assert.deepEqual(notices, ["boundary-interfaces", "tests"]);
+  for (const id of unpublished) assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("entities follow database_hierarchy.json and their vocabularies follow the schema references", async () => {
+  const { page, errors, close } = await open();
+  // BR-ORG-12: the root entity, then its children array; limited to the registered entities.
+  const root = hierarchy.source_association.source_entity;
+  assert.equal(root, "literature_sources");
+  assert.equal(hierarchy.database_hierarchy[root].parent, undefined);
+  const order = [root, ...hierarchy.database_hierarchy[root].children];
+  assert.equal(new Set(order).size, order.length);
+  assert.deepEqual([...order].sort(), Object.keys(hierarchy.database_hierarchy).sort());
+  const configured = await page.evaluate(() => experimentalResources.entity.map(({ id, hierarchyKey, source, vocabularies = [] }) =>
+    ({ id, hierarchyKey, path: source.path, vocabularies })));
+  assert.deepEqual(configured.map(({ hierarchyKey }) => hierarchyKey), order.filter((key) => configured.some((item) => item.hierarchyKey === key)));
+  assert.deepEqual(configured.map(({ hierarchyKey }) => hierarchyKey), ["literature_sources", "keywords", "material_batches", "geometries",
+    "reinforcement_layouts", "reinforcement_materials", "reinforcement_components", "printing_variables", "specimens", "tests", "boundary_interfaces"]);
+  // The navigation and the Overview show the same order.
+  const labels = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
+  assert.deepEqual(await page.locator('#tree-experimental-database [data-kind="entity"]').allTextContents(), labels);
+  assert.deepEqual(await landingSection(page, "Experimental Database").locator(".landing-entities > li > button").allTextContents(), labels);
+
+  // BR-ORG-04, BR-ORG-08: associations are the registered vocabularies that each schema references, in schema order.
+  const registered = await page.evaluate(() => experimentalResources.vocabulary.map(({ id, source }) => [source.path, id]));
+  const byPath = new Map(registered);
+  for (const { id, path, vocabularies } of configured) {
+    const expected = schemaVocabularyPaths(JSON.parse(readSchemaFile(path))).map((reference) => byPath.get(reference)).filter(Boolean);
+    assert.deepEqual(vocabularies, expected, id);
+  }
+  // Every registered vocabulary remains reachable through at least one entity.
+  const associated = new Set(configured.flatMap(({ vocabularies }) => vocabularies));
+  for (const [, id] of registered) assert.ok(associated.has(id), id);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("Experimental Database navigation is entity-centered without resource-type categories", async () => {
+  const { page, errors, close } = await open();
+  const tree = page.locator("#tree-experimental-database");
+  // BR-ORG-02: no Libraries, Controlled Vocabularies or Entities categories beneath the Experimental Database.
+  assert.equal(await tree.locator("details, summary").count(), 0);
+  assert.equal(/^(Libraries|Controlled Vocabularies|Entities)$/m.test((await tree.locator("button").allTextContents()).join("\n")), false);
+  const configured = await page.evaluate(() => experimentalResources.entity.map(({ id, label, vocabularies = [] }) => ({ id, label, vocabularies })));
+  for (const { id, label, vocabularies } of configured) {
+    const children = page.locator("#tree-" + id);
+    if (!vocabularies.length) {
+      // Entities without subordinate resources have no empty branch.
+      assert.equal(await children.count(), 0, id);
+      continue;
+    }
+    assert.equal(await children.isHidden(), true, id);
+    const toggle = page.locator(`button.tree-toggle[aria-controls="tree-${id}"]`);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false", id);
+    assert.equal(await toggle.getAttribute("aria-label"), "Show " + label + " resources");
+    const ids = await children.locator('[data-kind="vocabulary"]').evaluateAll((nodes) => nodes.map((node) => node.textContent));
+    const labels = await page.evaluate((list) => list.map((item) => routes.get(item).label), vocabularies);
+    assert.deepEqual(ids, labels, id);
+  }
+
+  // BR-ORG-03: Experimental Database still opens the Database Hierarchy page with its figure and sources.
+  await page.locator("#navigation .tree-row > .tree-select", { hasText: /^Experimental Database$/ }).click();
+  await page.waitForFunction(() => selected?.id === "experimental-database" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.locator("#overview").isVisible(), true);
+  assert.equal(await page.locator("#overview-title").textContent(), "Database hierarchy");
+  assert.match(await page.locator("#hierarchy-link").getAttribute("href"), /database_hierarchy\.json$/);
+  assert.match(await page.locator("#hierarchy-image").getAttribute("src"), /civita-documentation\/main\/figs\/database_hierarchy\.png$/);
+  assert.equal(await tree.isVisible(), true);
+
+  // An entity without vocabularies opens directly.
+  await tree.locator('[data-kind="entity"]', { hasText: /^Keywords$/ }).click();
+  await page.waitForFunction(() => selected?.id === "keywords" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.locator("#breadcrumb").textContent(), "CIVITA ComponentsExperimental Database");
+  assert.equal(await page.locator("#resource-links").isHidden(), true);
+
+  // Selecting an entity opens its definition and expands its vocabularies; the vocabulary keeps its identifier and source.
+  await tree.locator('[data-kind="entity"]', { hasText: /^Material Batches$/ }).click();
+  await page.waitForFunction(() => selected?.id === "material-batches" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.locator("#page-title").textContent(), "Material Batches");
+  assert.match(await page.locator("#metadata").textContent(), /Entity definition/);
+  assert.equal(await page.locator("#tree-material-batches").isVisible(), true);
+  await page.locator("#tree-material-batches button", { hasText: /^Cement Types$/ }).click();
+  await page.waitForFunction(() => selected?.id === "cement_types" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.match(await page.locator("#count").textContent(), /terms$/);
+  assert.equal(await page.locator("#breadcrumb").textContent(), "CIVITA ComponentsExperimental DatabaseMaterial Batches");
+  assert.equal(await page.locator("#source-link").getAttribute("href"),
+    "https://github.com/civita-network/civita-experimental-database-schema/blob/main/concrete-experimental-database-vocab/cement_types.json");
+  assert.equal(await page.locator('#navigation [aria-current="page"]').textContent(), "Cement Types");
+  // The toggle collapses and expands the branch.
+  const toggle = page.locator('button.tree-toggle[aria-controls="tree-material-batches"]');
+  await toggle.click();
+  assert.equal(await page.locator("#tree-material-batches").isHidden(), true);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("Global Resources and the other components keep their navigation", async () => {
+  const { page, errors, close } = await open();
+  const groups = await page.evaluate(() => {
+    const [, global, components] = [...document.querySelectorAll("#navigation > *")];
+    const categories = [...global.querySelectorAll(":scope > .tree-children > details")].map((category) =>
+      [category.querySelector("summary").textContent, [...category.querySelectorAll(".resource")].map((node) => node.textContent)]);
+    const planned = [...components.querySelectorAll(":scope > .tree-children > details")].map((component) =>
+      [component.querySelector("summary").textContent.replace(" (Planned development)", ""),
+        [...component.querySelectorAll(".tree-children > span.planned")].map((node) => node.textContent.replace(" (Planned development)", ""))]);
+    return { categories, planned };
+  });
+  assert.deepEqual(groups.categories, [["Libraries", ["Geometry Library", "Reinforcement Library"]],
+    ["Controlled Vocabularies", ["Bar Designations", "Geometry Standards"]]]);
+  assert.deepEqual(groups.planned, ["Computational Database", "Parameter Identification", "Validation", "Benchmarking"].map((label) =>
+    [label, ["Libraries", "Controlled Vocabularies", "Entities"]]));
+  // Global vocabularies and libraries are not duplicated within the Experimental Database (BR-ORG-07).
+  assert.equal(await page.locator("#tree-experimental-database").locator("button", { hasText: /Geometry Library|Geometry Standards|Reinforcement Library|Bar Designations/ }).count(), 0);
+  await select(page, "geometry-standards");
+  const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related resources" });
+  assert.deepEqual(await related.locator("button").allTextContents(), ["Geometry Library", "Geometries"]);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("entity pages give access to associated vocabularies, libraries and related entities", async () => {
+  const { page, errors, close } = await open();
+  const groups = () => page.locator("#resource-links .resource-link-group").evaluateAll((nodes) => nodes.map((node) =>
+    [node.querySelector("span").textContent, [...node.querySelectorAll("button")].map((button) => button.textContent)]));
+  const expected = {
+    "literature-sources": [["Controlled vocabularies", ["Literature Source Types"]]],
+    "material-batches": [["Controlled vocabularies", ["Material Classes", "Cement Types", "Fly Ash Classes", "Aggregate Types",
+      "Superplasticizer Types", "Water Reducer Types", "Air Entrainment Types", "Rheology Modifier Types",
+      "Hydration Accelerator Types", "Fiber Types"]]],
+    "geometries": [["Controlled vocabularies", ["Geometry Standards"]], ["Libraries", ["Geometry Library"]]],
+    "reinforcement-layouts": [["Related entities", ["Reinforcement Components", "Geometries"]]],
+    "reinforcement-materials": [["Controlled vocabularies", ["Reinforcement Material Types"]]],
+    "reinforcement-components": [["Controlled vocabularies", ["Bar Designations"]], ["Libraries", ["Reinforcement Library"]]],
+    "specimens": [["Controlled vocabularies", ["Structural Form Types"]],
+      ["Related entities", ["Material Batches", "Geometries", "Reinforcement Layouts", "Printing Variables"]]],
+    "tests": [["Related entities", ["Specimens"]]],
+    "boundary-interfaces": [["Related entities", ["Tests"]]]
+  };
+  for (const id of await page.evaluate(() => experimentalResources.entity.map(({ id }) => id))) {
+    await select(page, id);
+    assert.deepEqual(await groups(), expected[id] ?? [], id);
+  }
+  // The printing configuration associations are still read from the hierarchy.
+  await select(page, "printing-variables");
+  await page.locator("#associations-list").waitFor();
+  assert.equal(await page.locator("#associations-list li").count(), 4);
+
+  // An associated vocabulary opens its single authoritative resource and is revealed beneath its entity.
+  await select(page, "material-batches");
+  await page.evaluate(() => revealInNavigation(routes.get("material-batches")));
+  await page.locator('button.tree-toggle[aria-controls="tree-material-batches"]').click();
+  assert.equal(await page.locator("#tree-material-batches").isHidden(), true);
+  await page.locator("#resource-links").getByRole("button", { name: "Fiber Types", exact: true }).click();
+  await page.waitForFunction(() => selected?.id === "fiber_types" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.locator("#tree-material-batches").isVisible(), true);
+  assert.equal(await page.locator('#navigation [aria-current="page"]').isVisible(), true);
+  const terms = JSON.parse(readSchemaFile(vocabularyFolder + "fiber_types.json")).entries.length;
+  assert.equal(await page.locator("#count").textContent(), terms + " terms");
+  // Global references remain functional.
+  await select(page, "geometries");
+  await page.locator("#resource-links").getByRole("button", { name: "Geometry Library", exact: true }).click();
+  await page.waitForFunction(() => selected?.id === "geometry-library" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.match(await page.locator("#count").textContent(), /geometry types$/);
+  assert.equal(await page.locator("#breadcrumb").textContent(), "Global ResourcesLibraries");
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("test-only shared association: a vocabulary listed under two entities keeps one canonical resource", async () => {
+  // Presentation test only: Cement Types is temporarily listed under Specimens as well as Material Batches.
+  const anchor = '          vocabularies: ["structural_form_types"],\n';
+  assert.equal(pageSource.split(anchor).length, 2);
+  const file = join(scratch, "shared-association.html");
+  writeFileSync(file, pageSource.replace(anchor, '          vocabularies: ["structural_form_types", "cement_types"],\n'));
+  const { page, errors, close } = await open({}, undefined, pathToFileURL(file).href);
+  const placements = page.locator('#tree-experimental-database [data-kind="vocabulary"]', { hasText: /^Cement Types$/ });
+  assert.equal(await placements.count(), 2);
+  assert.equal(await page.evaluate(() => [...routes.keys()].filter((id) => id === "cement_types").length), 1);
+  assert.equal(await page.evaluate(() => routes.size), Object.keys(BASELINE_INVENTORY).length);
+  await page.evaluate(() => revealInNavigation(routes.get("specimens")));
+  await page.locator('button.tree-toggle[aria-controls="tree-specimens"]').click();
+  await page.locator("#tree-specimens button", { hasText: /^Cement Types$/ }).click();
+  await page.waitForFunction(() => selected?.id === "cement_types" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.evaluate(() => selected === routes.get("cement_types")), true);
+  assert.equal(await page.locator("#source-link").getAttribute("href"),
+    "https://github.com/civita-network/civita-experimental-database-schema/blob/main/concrete-experimental-database-vocab/cement_types.json");
+  // Both placements show the active resource.
+  assert.deepEqual(await placements.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-current"))), ["page", "page"]);
+  await select(page, "keywords");
+  assert.deepEqual(await placements.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-current"))), [null, null]);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("entity navigation is keyboard accessible", async () => {
+  const { page, errors, close } = await open();
+  await page.locator('button.tree-toggle[aria-controls="tree-experimental-database"]').focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#tree-experimental-database").isVisible(), true);
+  const toggle = page.locator('button.tree-toggle[aria-controls="tree-reinforcement-materials"]');
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Reinforcement Material Types");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => selected?.id === "reinforcement_material_types" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "page-title");
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("narrow layout keeps entity navigation usable without horizontal overflow", async () => {
+  const { page, errors, close } = await open({}, { width: 390, height: 844 });
+  await page.locator("#navigation-toggle").click();
+  await page.locator('button.tree-toggle[aria-controls="tree-experimental-database"]').click();
+  await page.locator('button.tree-toggle[aria-controls="tree-material-batches"]').click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  const rows = await page.locator("#navigation .tree-row, #navigation .resource").evaluateAll((nodes) =>
+    nodes.filter((node) => node.getClientRects().length).map((node) => node.getBoundingClientRect().right));
+  assert.ok(rows.every((right) => right <= 390), rows.join());
+  await page.locator("#tree-material-batches button", { hasText: /^Aggregate Types$/ }).click();
+  await page.waitForFunction(() => selected?.id === "aggregate_types" && !request, null, { timeout: 30000 });
+  await settled(page);
+  assert.equal(await page.locator("#navigation").isHidden(), true);
+  await page.locator("#navigation-toggle").click();
+  await page.locator("#navigation > .nav-landing button").click();
+  await settled(page);
+  const widths = await page.locator("#landing .landing-entities").evaluateAll((lists) => lists.map((list) => list.getBoundingClientRect().right));
+  assert.ok(widths.every((right) => right <= 390), widths.join());
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   assert.deepEqual(errors, []);
   await close();

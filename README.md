@@ -1,8 +1,14 @@
 # CIVITA Browser
 
-CIVITA Browser provides read-only navigation and inspection of CIVITA scientific JSON. Global Resources contains Libraries and Controlled Vocabularies. Each of the five CIVITA components has Libraries, Controlled Vocabularies, and Entities. Each published resource links to its authoritative GitHub source.
+CIVITA Browser provides read-only navigation and inspection of CIVITA scientific JSON. Global Resources contains Libraries and Controlled Vocabularies. The Experimental Database is organized by entity (CIVITA-ADR-INF-0008); the four other CIVITA components keep Libraries, Controlled Vocabularies, and Entities. Each published resource links to its authoritative GitHub source.
 
-The Browser opens on **Overview**, a permanent first-level navigation item (CIVITA-ADR-INF-0007). It presents Global Resources and the five components in the approved order, lists the resources registered in the navigation configuration as direct links, and keeps categories without published resources visible. It holds no scientific definitions, counts or development statuses. In the Website, `/explore` and `/explore#overview` open the Overview, and unknown resource fragments resolve to it.
+## Experimental Database organization
+
+Selecting **Experimental Database** opens the Database Hierarchy page. Beneath it, the published entities are listed in the order of [`database_hierarchy.json`](https://github.com/civita-network/civita-experimental-database-schema/blob/main/database_hierarchy.json): its root entity, Literature Sources, followed by the entities of its `children` array. Each entity opens its definition page. An entity whose schema references published component vocabularies through `x-civita-vocabulary` expands to list them in schema order; any other entity is a single item. A vocabulary referenced by several entities is listed under each and keeps one resource identifier, URL fragment and source. Global libraries and vocabularies stay in Global Resources.
+
+Entity pages group their associated resources: **Controlled vocabularies** (the published vocabularies referenced by the loaded schema, followed by applicable global vocabularies), **Libraries** (applicable global libraries) and **Related entities**. A schema reference establishes an association but does not publish a resource: only registered vocabularies are shown. The navigation configuration records each entity's hierarchy key and associated vocabularies as presentation metadata; the regression tests verify both against the hierarchy and the schemas. The scientific classification of entities, libraries and vocabularies is independent of this presentation.
+
+The Browser opens on **Overview**, a permanent first-level navigation item (CIVITA-ADR-INF-0007). It presents Global Resources and the five components in the approved order, lists the resources registered in the navigation configuration as direct links, and keeps categories without published resources visible. Its Experimental Database section links the Database Hierarchy and lists the entities in hierarchy order, each with its associated vocabularies. It holds no scientific definitions, counts or development statuses. In the Website, `/explore` and `/explore#overview` open the Overview, and unknown resource fragments resolve to it.
 
 ## Open locally
 
@@ -22,7 +28,7 @@ The application is a single HTML file with embedded CSS and vanilla JavaScript. 
 
 ## Tests
 
-The regression tests drive the standalone HTML with the preinstalled Playwright and Chromium. They serve Experimental Database Schema files from a local checkout and fetch every other resource from GitHub. The unpublished vocabularies' generic rendering is tested on a temporary page copy that registers them for the test only, with the schema repository's synthetic fixture injected inside the test.
+The regression tests drive the standalone HTML with the preinstalled Playwright and Chromium. They serve Experimental Database Schema files from a local checkout and fetch every other resource from GitHub. The unpublished vocabularies' generic rendering is tested on a temporary page copy that registers them, and associates them with their entities, for the test only, with the schema repository's synthetic fixture injected inside the test. The entity-centered organization tests compare the entity order and vocabulary associations with `database_hierarchy.json` and the entity schemas of that checkout, and compare the published resource inventory with the inventory before the reorganization.
 
 ```sh
 CIVITA_EXPERIMENTAL_SCHEMA_DIR=../civita-experimental-database-schema node --test tests/*.test.mjs
