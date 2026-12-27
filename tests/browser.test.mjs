@@ -1599,6 +1599,15 @@ test("mobile layout keeps the temporal illustration usable without horizontal ov
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(overflow <= 0, "horizontal overflow " + overflow + " px at " + width + " px");
       assert.ok(await preview.getByRole("button", { name: "Draw" }).isVisible());
+      // The representative examples keep the panel within the viewport with the longest example label selected.
+      await select(page, "loading-histories");
+      const examples = page.locator("#examples");
+      await examples.locator("> summary").click();
+      await examples.locator("select").selectOption("sequence_boundaries");
+      for (const selector of [".temporal-preview", ".temporal-preview select", ".temporal-preview textarea", ".temporal-preview > p"]) {
+        const right = await examples.locator(selector).first().evaluate((node) => node.getBoundingClientRect().right);
+        assert.ok(right <= width, selector + " right edge " + right + " px at " + width + " px");
+      }
       assert.deepEqual(errors, []);
     } finally {
       await close();
