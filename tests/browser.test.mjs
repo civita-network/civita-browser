@@ -1582,6 +1582,34 @@ test("temporal illustration follows the marker conventions and draws large cycle
     await preview.locator(".temporal-message.error").waitFor();
     assert.match(await preview.locator(".temporal-message.error").textContent(), /linear_duration_nonpositive/);
     assert.equal(await preview.locator("svg > *").count(), 0);
+    // LH-F17: a beginning derived from the end, the period and the number of cycles overlaps the preceding stage, a
+    // definitive contradiction shown as an error with nothing drawn.
+    const constant = { type: "constant", begin_time: 0, end_time: 5, parameters: { value: 1 } };
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [constant, { type: "sinusoidal", end_time: 6,
+      parameters: { minimum_value: 0, maximum_value: 2, period: 4, number_of_cycles: 1, phase: 0 } }] }));
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => /stage_overlap/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
+    assert.match(await preview.locator(".temporal-message.error").textContent(), /stage_overlap.*derived/);
+    assert.equal(await preview.locator("svg > *").count(), 0);
+    // LH-F19: an unresolved tabulated domain is a warning, not an overlap; the candidates are stated.
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [{ ...constant, end_time: 1 },
+      { type: "tabulated", begin_time: 0.5, parameters: { values: [[1, 1], [2, 3]], interpolation: "linear" } }] }));
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => /domain unresolved/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
+    const unresolved = await preview.locator('p[role="status"]').textContent();
+    assert.match(unresolved, /tabulated_endpoint_inconsistent/);
+    assert.match(unresolved, /Stage 2: temporal domain unresolved \(candidate beginnings 0\.5, 1; candidate ends 2; established 1 to 2\)/);
+    assert.doesNotMatch(unresolved, /stage_overlap/);
+    assert.equal(await preview.locator(".temporal-message.error").count(), 0);
+    // LH-F21: an event-dependent stage followed by a stage of unknown beginning shows the initial point only; no
+    // conditional continuation of the prescribed law is drawn.
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [{ type: "linear", begin_time: 0, end_time: 10,
+      parameters: { initial_value: 0, rate: 1 }, termination_criteria: [{ type: "specimen_failure" }] },
+      { type: "constant", parameters: { value: 3 } }] }));
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => /Stage 2 is not placed/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
+    assert.equal(await preview.locator("svg polyline").count(), 0);
+    assert.match(await preview.locator('p[role="status"]').textContent(), /only the initial value is shown/);
     assert.deepEqual(errors, []);
   } finally {
     await close();

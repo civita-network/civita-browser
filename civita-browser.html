@@ -2659,6 +2659,15 @@
             // Conservative evaluation (LH-R07a): an event-dependent or unknown-duration stage shows its initial point
             // only, with the explanatory note of the temporal module.
             if (sample.note) notes.push(number + ": " + sample.note);
+            // An unresolved temporal domain (LH-F19): only the part common to every candidate domain is established, and
+            // the assembled history is not drawn or evaluated where the candidates differ.
+            const extent = temporal.stageDomain?.(stage);
+            if (extent?.status === "unresolved") {
+              const range = (a, b) => a === undefined || b === undefined ? "none" : formatNumber(a) + " to " + formatNumber(b);
+              notes.push(number + ": temporal domain unresolved (candidate beginnings " + extent.candidates.begin.map(formatNumber).join(", ") +
+                "; candidate ends " + extent.candidates.end.map(formatNumber).join(", ") + "; established " +
+                range(extent.certainBegin, extent.certainEnd) + "). The assembled history is not established where the candidates differ.");
+            }
             if (Number.isFinite(sample.cycles)) notes.push(number + ": cycles in view " + formatNumber(sample.cycles) + ".");
             const criteria = (stage.terminationCriteria ?? []).map((criterion) => criterion.type).filter(Boolean);
             if (criteria.length) notes.push(number + " may end at an event (" + criteria.join(", ") + "); its actual duration is not predicted.");
