@@ -1559,9 +1559,9 @@ test("temporal illustration follows the marker conventions and draws large cycle
     await inputs.nth(1).fill("1");
     const started = Date.now();
     await preview.getByRole("button", { name: "Draw" }).click();
-    await page.waitForFunction((node) => node.querySelectorAll("polyline").length === 1, await preview.locator("svg").elementHandle());
+    await page.waitForFunction((node) => node.querySelectorAll("svg polyline").length === 1, await preview.elementHandle());
     assert.ok(Date.now() - started < 5000);
-    assert.match(await preview.locator('p[role="status"]').textContent(), /Cycles in view: 5\./);
+    assert.match(await preview.locator('p[role="status"]').textContent(), /Stage 1: cycles in view 5\./);
     const lowest = await preview.locator("svg").evaluate((svg) => {
       const points = svg.querySelector("polyline").getAttribute("points").trim().split(" ").map((pair) => pair.split(",").map(Number));
       const maxY = Math.max(...points.map(([, y]) => y));
@@ -1596,5 +1596,64 @@ test("mobile layout keeps the temporal illustration usable without horizontal ov
     } finally {
       await close();
     }
+  }
+});
+
+test("Loading Histories representative examples separate incomparable quantities, gaps and vector components", async () => {
+  const { page, errors, close } = await open();
+  try {
+    await select(page, "loading-histories");
+    const examples = page.locator("#examples");
+    assert.equal(await examples.isVisible(), true);
+    await examples.locator("> summary").click();
+    const status = examples.locator('p[role="status"]');
+    const settledExample = async (id) => {
+      await examples.locator("select").selectOption(id);
+      await page.waitForFunction((node) => node.textContent !== "Evaluating…", await status.elementHandle());
+      return examples.locator(".temporal-plots").evaluate((node) => [...node.querySelectorAll("svg")].map((svg) => ({
+        label: svg.querySelector("text[data-label]").textContent,
+        polylines: svg.querySelectorAll("polyline").length,
+        filled: svg.querySelectorAll('circle[data-marker="filled"]').length,
+        open: svg.querySelectorAll('circle[data-marker="open"]').length
+      })));
+    };
+    // A force preload under direct control and a feedback-loop CMOD target: two panels, never joined; the event-based
+    // end is reported without predicting the duration.
+    let panels = await settledExample("feedback_flexure");
+    assert.deepEqual(panels.map(({ label }) => label), ["Loading quantity (direct control): force [kN]",
+      "Control target (feedback_loop control): crack_mouth_opening_displacement [mm]"]);
+    assert.deepEqual(panels.map(({ polylines }) => polylines), [1, 0]);
+    assert.equal(panels[1].filled, 1);
+    assert.match(await status.textContent(), /ends at an event \(specimen_failure\); only its beginning is drawn/);
+    assert.match(await status.textContent(), /never joined/);
+    // An undocumented interval between two stages is not connected: two polylines with their own end markers.
+    panels = await settledExample("creep_with_gap");
+    assert.equal(panels.length, 1);
+    assert.deepEqual([panels[0].polylines, panels[0].filled, panels[0].open], [2, 4, 0]);
+    // A vector history draws its three components.
+    panels = await settledExample("vector_displacement");
+    assert.equal(panels[0].polylines, 3);
+    assert.match(await status.textContent(), /vector components/);
+    // Other entity pages have no examples panel.
+    await select(page, "tests");
+    assert.equal(await examples.isVisible(), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("vocabulary illustrations display the quantity and unit of the synthetic record", async () => {
+  const { page, errors, close } = await open();
+  try {
+    await select(page, "temporal_parametrizations");
+    const preview = await openTemporalTerm(page, "constant");
+    assert.equal(await preview.locator("svg text[data-label]").textContent(), "Loading quantity: temperature [degC]");
+    const record = JSON.parse(await preview.locator("textarea").inputValue());
+    assert.equal(record.temporal_evolution.length, 1);
+    assert.equal(record.temporal_evolution[0].type, "constant");
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
   }
 });
