@@ -1,7 +1,7 @@
 // Regression tests for the standalone Browser with Playwright and Chromium.
 // Experimental Database Schema files are served from a local checkout (CIVITA_EXPERIMENTAL_SCHEMA_DIR, default
 // ../civita-experimental-database-schema); every other resource is fetched from GitHub. Test Types is published with its
-// approved definitions (CIVITA-ADR-EDB-0015, CIVITA-ADR-EDB-0019); Conditioning Types and Conditioning Purposes are published with their
+// approved definitions (CIVITA-ADR-EDB-0015, CIVITA-ADR-EDB-0020); Conditioning Types and Conditioning Purposes are published with their
 // approved terms (CIVITA-ADR-EDB-0016). Boundary Interface Types is not publicly registered (CIVITA-ADR-EDB-0014, BI-17);
 // the draft Tests and Boundary Interfaces entities are. The generic vocabulary capabilities are exercised on a temporary
 // copy of the page that registers the unpublished vocabulary for the test only, with the schema repository's synthetic
@@ -165,7 +165,7 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
   const notice = await page.locator("#notice");
   assert.equal(await notice.isVisible(), true);
   for (const phrase of ["approved", "infrastructure is implemented", "progressive scientific development",
-    "unconfined_compression (CIVITA-ADR-EDB-0015)", "splitting_tension (CIVITA-ADR-EDB-0019)", "validated locally against the schema",
+    "unconfined_compression (CIVITA-ADR-EDB-0015)", "splitting_tension (CIVITA-ADR-EDB-0020)", "validated locally against the schema",
     "experimental record ingestion are not yet available", "Conditioning Types and Conditioning Purposes vocabularies",
     "(CIVITA-ADR-EDB-0016) are approved and published", "not a formal release"]) {
     assert.ok((await notice.textContent()).includes(phrase), phrase);
@@ -364,7 +364,7 @@ test("Test Types is reached through Experimental Database, Tests and shows the a
     const standards = definition.locator(".entry-field").filter({ hasText: "Applicable standards" });
     const standardsText = await standards.textContent();
     for (const designation of target.properties.test_standard.enum) {
-      // A title is shown where the catalogue records one; AS 1012.10 has none (CIVITA-ADR-EDB-0019).
+      // A title is shown where the catalogue records one; AS 1012.10 has none (CIVITA-ADR-EDB-0020).
       const { status, title } = testsSchema["x-civita-test-standards"][designation];
       for (const text of [designation, status, title].filter((text) => text !== undefined)) {
         assert.ok(standardsText.includes(text), designation + " " + text);
