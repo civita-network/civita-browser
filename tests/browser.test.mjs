@@ -1568,12 +1568,19 @@ test("temporal illustration follows the marker conventions and draws large cycle
       return Math.abs(points[0][1] - maxY) < 0.5;
     });
     assert.equal(lowest, true);
-    // An inconsistent stage reports the module's error code and draws nothing.
+    // Redundant parameters that disagree (LH-R03): a quantified warning, and the stage is neither reconstructed nor drawn.
     await preview.locator("textarea").fill(JSON.stringify({ type: "sinusoidal", begin_time: 0,
       parameters: { minimum_value: 0, maximum_value: 1, frequency: 2, period: 1, phase: 0, number_of_cycles: 1 } }));
     await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => /periodic_relation_inconsistent/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
+    assert.match(await preview.locator('p[role="status"]').textContent(), /warning periodic_relation_inconsistent/);
+    assert.match(await preview.locator('p[role="status"]').textContent(), /not numerically reconstructed/);
+    assert.equal(await preview.locator("svg polyline, svg circle, svg rect").count(), 0);
+    // A definite contradiction remains an error and draws nothing.
+    await preview.locator("textarea").fill(JSON.stringify({ type: "linear", parameters: { initial_value: 0, final_value: 1, rate: -1 } }));
+    await preview.getByRole("button", { name: "Draw" }).click();
     await preview.locator(".temporal-message.error").waitFor();
-    assert.match(await preview.locator(".temporal-message.error").textContent(), /periodic_relation_inconsistent/);
+    assert.match(await preview.locator(".temporal-message.error").textContent(), /linear_duration_nonpositive/);
     assert.equal(await preview.locator("svg > *").count(), 0);
     assert.deepEqual(errors, []);
   } finally {
@@ -1624,12 +1631,39 @@ test("Loading Histories representative examples separate incomparable quantities
       "Control target (feedback_loop control): crack_mouth_opening_displacement [mm]"]);
     assert.deepEqual(panels.map(({ polylines }) => polylines), [1, 0]);
     assert.equal(panels[1].filled, 1);
-    assert.match(await status.textContent(), /ends at an event \(specimen_failure\); only its beginning is drawn/);
+    // Conservative evaluation (LH-R07a): only the initial point of the event-dependent stage, with the module's note.
+    assert.equal(panels[1].polylines, 0);
+    assert.match(await status.textContent(), /may end at an event \(specimen_failure\); its actual duration is not predicted/);
+    assert.match(await status.textContent(), /actual stage duration is not established; only the initial value is shown/);
     assert.match(await status.textContent(), /never joined/);
     // An undocumented interval between two stages is not connected: two polylines with their own end markers.
     panels = await settledExample("creep_with_gap");
     assert.equal(panels.length, 1);
     assert.deepEqual([panels[0].polylines, panels[0].filled, panels[0].open], [2, 4, 0]);
+    // Mixed-control repeated sequence (LH-R08): each constituent is drawn in the panel of its own effective quantity.
+    panels = await settledExample("sequence_mixed_control");
+    assert.deepEqual(panels.map(({ label }) => label), ["Loading quantity (direct control): force [N]",
+      "Control target (feedback_loop control): crack_mouth_opening_displacement [mm]"]);
+    assert.deepEqual(panels.map(({ polylines }) => polylines), [3, 3]);
+    // Repetition boundaries (LH-R05): the incoming repetition governs t = 2 s, where the curve continues at 0 and the
+    // observation 8 of the first repetition is excluded (open); the terminal value at t = 4 s is the final tabulated
+    // observation 8 (filled), distinct from its left limit 0 (open).
+    panels = await settledExample("sequence_boundaries");
+    assert.equal(panels.length, 1);
+    const boundaryMarkers = await examples.locator(".temporal-plots svg").evaluate((svg) => {
+      const y = (circle) => Number(circle.getAttribute("cy"));
+      const x = (circle) => Number(circle.getAttribute("cx"));
+      const at = (kind) => [...svg.querySelectorAll('circle[data-marker="' + kind + '"]')].map((c) => [x(c), y(c)]);
+      return { filled: at("filled"), open: at("open") };
+    });
+    const order = (list) => list.map(([cx, cy]) => [Math.round(cx), Math.round(cy)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const [filled, open] = [order(boundaryMarkers.filled), order(boundaryMarkers.open)];
+    assert.equal(filled.length, 2, JSON.stringify(boundaryMarkers));
+    assert.equal(open.length, 2, JSON.stringify(boundaryMarkers));
+    const [x0, x2, x4] = [filled[0][0], open[0][0], filled[1][0]];
+    assert.ok(x0 < x2 && x2 < x4 && open[1][0] === x4, JSON.stringify(boundaryMarkers));
+    assert.ok(filled[1][1] < filled[0][1], "the terminal value 8 lies above the initial value 0");
+    assert.equal(open[1][1], filled[0][1], "the open terminal marker is the left limit 0");
     // A vector history draws its three components.
     panels = await settledExample("vector_displacement");
     assert.equal(panels[0].polylines, 3);
