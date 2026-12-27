@@ -127,7 +127,7 @@ test("navigation registers Tests after Specimens with its three vocabularies, wi
     assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
   }
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
-  assert.deepEqual(entities.slice(-3), ["Specimens", "Tests", "Boundary Interfaces"]);
+  assert.deepEqual(entities.slice(-4), ["Specimens", "Tests", "Boundary Interfaces", "Loading Histories"]);
   const vocabularies = await page.evaluate(() => experimentalResources.vocabulary.map(({ id, label }) => id + " " + label));
   assert.equal(vocabularies.some((item) => /boundary_interface_types|Boundary Interface Types/.test(item)), false);
   assert.equal(vocabularies.filter((item) => /test_types|Test Types/.test(item)).join(), "test_types Test Types");
@@ -256,7 +256,7 @@ for (const id of unpublished) {
     assert.equal(await page.locator("#notice").textContent(), "Test-only empty notice.");
     assert.equal(await page.locator("#notice").isVisible(), true);
     assert.equal(await page.locator("#empty").isVisible(), true);
-    assert.equal((await page.locator("body").textContent()).includes("synthetic"), false);
+    assert.equal((await page.locator("body").innerText()).includes("synthetic"), false);
     assert.deepEqual(errors, []);
     await close();
   });
@@ -498,7 +498,7 @@ test("Conditioning Types shows the approved types with criteria, aliases, parame
   assert.ok(notes.includes(conditioningTypes.conventions.typical_purposes));
   // Related resources: the Tests entity and the Conditioning Purposes vocabulary.
   assert.deepEqual(await page.locator("#resource-links button").allTextContents(), ["Tests", "Conditioning Purposes"]);
-  assert.equal((await page.locator("body").textContent()).includes("synthetic"), false);
+  assert.equal((await page.locator("body").innerText()).includes("synthetic"), false);
   assert.deepEqual(errors, []);
   await close();
 });
@@ -551,12 +551,15 @@ test("Boundary Interfaces is registered as an Experimental Database entity with 
   assert.equal(route.label, "Boundary Interfaces");
   assert.deepEqual(route.ancestors, ["CIVITA Components", "Experimental Database"]);
   assert.deepEqual(route.related, ["tests"]);
-  // Hierarchy order (CIVITA-ADR-INF-0008, BR-ORG-12): Boundary Interfaces is the last registered child of literature_sources.
+  // Hierarchy order (CIVITA-ADR-INF-0008, BR-ORG-12): Boundary Interfaces follows Tests and precedes Loading Histories
+  // (CIVITA-ADR-EDB-0021); Measurement Devices, between them in the hierarchy, is not registered.
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
-  assert.equal(entities.at(-1), "Boundary Interfaces");
-  assert.equal(entities.length, 11);
+  assert.deepEqual(entities.slice(-3), ["Tests", "Boundary Interfaces", "Loading Histories"]);
+  assert.equal(entities.length, 12);
   const ids = await page.evaluate(() => [...routes.keys()]);
-  assert.equal(ids.filter((id) => /boundary/.test(id)).join(), "boundary-interfaces");
+  // Boundary Interface Roles (CIVITA-ADR-EDB-0021) is an approved Loading Histories vocabulary; Boundary Interface Types
+  // remains unregistered.
+  assert.equal(ids.filter((id) => /boundary/.test(id)).join(), "boundary-interfaces,boundary_interface_roles");
   // Displayed in the menu under the Experimental Database entities.
   const menu = await page.locator("#tree-experimental-database .resource").allTextContents();
   assert.ok(menu.includes("Boundary Interfaces"));
@@ -995,8 +998,22 @@ function schemaVocabularyPaths(value, found = []) {
 }
 // Published resource inventory before the reorganization (Browser 2e361c4): identifier, kind and authoritative source;
 // test_types was added with its first approved definition (CIVITA-ADR-EDB-0015), conditioning_types and
-// conditioning_purposes with their approved terms (CIVITA-ADR-EDB-0016).
+// conditioning_purposes with their approved terms (CIVITA-ADR-EDB-0016), and the Loading Histories entity with its twelve
+// vocabularies (CIVITA-ADR-EDB-0021).
 const BASELINE_INVENTORY = {
+  "loading-histories": ["entity", "civita-experimental-database-schema:loading_histories.schema.json"],
+  loading_categories: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/loading_categories.json"],
+  loading_quantities: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/loading_quantities.json"],
+  condition_bases: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/condition_bases.json"],
+  loading_history_qualifiers: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/loading_history_qualifiers.json"],
+  environmental_media: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/environmental_media.json"],
+  chemical_species: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/chemical_species.json"],
+  pressure_references: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/pressure_references.json"],
+  boundary_interface_roles: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/boundary_interface_roles.json"],
+  control_modes: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/control_modes.json"],
+  control_transformations: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/control_transformations.json"],
+  termination_criterion_types: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/termination_criterion_types.json"],
+  temporal_parametrizations: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/temporal_parametrizations.json"],
   "overview": ["landing", null],
   "geometry-library": ["library", "civita-schema:libraries/geometry/geometry_library.json"],
   "reinforcement-library": ["library", "civita-schema:libraries/reinforcements/reinforcement_library.json"],
@@ -1022,7 +1039,7 @@ test("published resource inventory, identifiers, sources and draft notices are u
     [route.id, [route.kind, route.source ? route.source.repository + ":" + route.source.path : null]])));
   assert.deepEqual(inventory, BASELINE_INVENTORY);
   const notices = await page.evaluate(() => [...routes.values()].filter((route) => route.notice).map((route) => route.id).sort());
-  assert.deepEqual(notices, ["boundary-interfaces", "tests", "units"]);
+  assert.deepEqual(notices, ["boundary-interfaces", "loading-histories", "tests", "units"]);
   for (const id of unpublished) assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
   assert.deepEqual(errors, []);
   await close();
@@ -1041,7 +1058,8 @@ test("entities follow database_hierarchy.json and their vocabularies follow the 
     ({ id, hierarchyKey, path: source.path, vocabularies })));
   assert.deepEqual(configured.map(({ hierarchyKey }) => hierarchyKey), order.filter((key) => configured.some((item) => item.hierarchyKey === key)));
   assert.deepEqual(configured.map(({ hierarchyKey }) => hierarchyKey), ["literature_sources", "keywords", "material_batches", "geometries",
-    "reinforcement_layouts", "reinforcement_materials", "reinforcement_components", "printing_variables", "specimens", "tests", "boundary_interfaces"]);
+    "reinforcement_layouts", "reinforcement_materials", "reinforcement_components", "printing_variables", "specimens", "tests", "boundary_interfaces",
+    "loading_histories"]);
   // The navigation and the Overview show the same order.
   const labels = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
   assert.deepEqual(await page.locator('#tree-experimental-database [data-kind="entity"]').allTextContents(), labels);
@@ -1166,7 +1184,12 @@ test("entity pages give access to associated vocabularies, libraries and related
     "specimens": [["Controlled vocabularies", ["Structural Form Types"]],
       ["Related entities", ["Material Batches", "Geometries", "Reinforcement Layouts", "Printing Variables"]]],
     "tests": [["Controlled vocabularies", ["Test Types", "Conditioning Types", "Conditioning Purposes"]], ["Related entities", ["Specimens"]]],
-    "boundary-interfaces": [["Related entities", ["Tests"]]]
+    "boundary-interfaces": [["Related entities", ["Tests"]]],
+    // CIVITA-ADR-EDB-0021: the twelve vocabularies in schema order, then the CIVITA-wide Units Library.
+    "loading-histories": [["Controlled vocabularies", ["Loading Categories", "Loading Quantities", "Condition Bases",
+      "Loading History Qualifiers", "Environmental Media", "Chemical Species", "Pressure References", "Boundary Interface Roles",
+      "Control Modes", "Control Transformations", "Termination Criterion Types", "Temporal Parametrizations", "Units"]],
+      ["Related entities", ["Tests", "Boundary Interfaces"]]]
   };
   for (const id of await page.evaluate(() => experimentalResources.entity.map(({ id }) => id))) {
     await select(page, id);
@@ -1218,7 +1241,7 @@ test("related entities on every entity page follow the database hierarchy order"
     assert.deepEqual(ranks, [...ranks].sort((first, second) => first - second), id + ": " + labels.join(", "));
     checked++;
   }
-  assert.equal(checked, 4);
+  assert.equal(checked, 5);
   assert.deepEqual(errors, []);
   await close();
 });
@@ -1402,6 +1425,173 @@ test("mobile layout keeps the Units vocabulary usable without horizontal overflo
       assert.ok(overflow <= 0, "horizontal overflow " + overflow + " px at " + width + " px");
       assert.ok(await page.locator("#source-link").isVisible());
       assert.ok(await page.locator("#resource-links a", { hasText: "Units Library JSON" }).isVisible());
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  }
+});
+
+// CIVITA-ADR-EDB-0021: Loading Histories entity, its twelve vocabularies and the interactive illustration of the nine
+// temporal parametrizations. The illustration must use the temporal module of the schema repository, imported at the
+// resolved commit of the displayed vocabulary; the expected drawings are derived here from the approved conventions.
+const loadingHistoriesVocabularies = ["loading_categories", "loading_quantities", "condition_bases", "loading_history_qualifiers",
+  "environmental_media", "chemical_species", "pressure_references", "boundary_interface_roles", "control_modes",
+  "control_transformations", "termination_criterion_types", "temporal_parametrizations"];
+const temporalModulePath = "tools/loading_histories/temporal.mjs";
+
+test("Loading Histories is registered after Boundary Interfaces with its notice and its twelve vocabularies", async () => {
+  const { page, errors, close } = await open();
+  try {
+    const route = await page.evaluate(() => {
+      const { kind, source, notice, vocabularies, related, hierarchyKey } = routes.get("loading-histories");
+      return { kind, source, notice, vocabularies, related, hierarchyKey };
+    });
+    assert.equal(route.kind, "entity");
+    assert.equal(route.hierarchyKey, "loading_histories");
+    assert.equal(route.source.path, "loading_histories.schema.json");
+    assert.deepEqual(route.vocabularies, loadingHistoriesVocabularies);
+    assert.match(route.notice, /CIVITA-ADR-EDB-0021/);
+    assert.match(route.notice, /not a formal release/);
+    assert.match(route.notice, /Dataset-level checks/);
+    await select(page, "loading-histories");
+    assert.equal(await page.locator("#page-title").textContent(), "Loading Histories");
+    assert.equal(await page.locator("#notice").isVisible(), true);
+    const schema = JSON.parse(readSchemaFile("loading_histories.schema.json"));
+    assert.match(await page.locator("#count").textContent(), new RegExp("^" + Object.keys(schema.properties).length + " properties"));
+    // The legacy loading mode vocabulary is superseded and not registered.
+    assert.equal(await page.evaluate(() => routes.has("loading_mode_types")), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("each Loading Histories vocabulary lists every authoritative term", async () => {
+  const { page, errors, close } = await open();
+  try {
+    for (const id of loadingHistoriesVocabularies) {
+      await select(page, id);
+      const entries = JSON.parse(readSchemaFile(vocabularyFolder + id + ".json")).entries;
+      assert.equal(await page.locator("#count").textContent(), entries.length + " terms", id);
+      const identifiers = await page.locator("#entries details.entry .identifier").allTextContents();
+      for (const { term } of entries) assert.ok(identifiers.includes(term), id + ": " + term);
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+async function openTemporalTerm(page, term) {
+  const card = page.locator("#entries details.entry").filter({
+    has: page.locator(".identifier", { hasText: new RegExp("^" + term + "$") })
+  }).first();
+  const body = await expand(card);
+  const preview = body.locator(".temporal-preview");
+  await preview.waitFor();
+  await page.waitForFunction((node) => {
+    const status = node.querySelector('p[role="status"]');
+    return status && status.textContent !== "Evaluating…";
+  }, await preview.elementHandle(), { timeout: 30000 });
+  return preview;
+}
+
+const markerCounts = (preview) => preview.locator("svg").evaluate((svg) => ({
+  polylines: svg.querySelectorAll("polyline").length,
+  bands: svg.querySelectorAll("rect[data-band]").length,
+  filled: svg.querySelectorAll('circle[data-marker="filled"]').length,
+  open: svg.querySelectorAll('circle[data-marker="open"]').length
+}));
+
+test("Temporal Parametrizations draws every parametrization with the temporal module at the vocabulary commit", async () => {
+  const moduleRequests = [];
+  const { page, errors, close } = await open();
+  page.on("request", (request) => { if (request.url().endsWith(temporalModulePath)) moduleRequests.push(request.url()); });
+  try {
+    await select(page, "temporal_parametrizations");
+    // The vocabulary is read at a resolved commit (pinRevision); its source link names that commit.
+    const sourceRef = (await page.locator("#source-link").getAttribute("href")).match(/\/blob\/([0-9a-f]{40})\//)?.[1];
+    assert.ok(sourceRef);
+    const terms = JSON.parse(readSchemaFile(vocabularyFolder + "temporal_parametrizations.json")).entries.map(({ term }) => term);
+    assert.equal(terms.length, 9);
+    for (const term of terms) {
+      const preview = await openTemporalTerm(page, term);
+      assert.equal(await preview.locator(".temporal-message.error").count(), 0, term);
+      const counts = await markerCounts(preview);
+      assert.ok(counts.polylines + counts.bands + counts.filled > 0, term);
+    }
+    // One import per commit, from the authoritative repository at a resolved 40-hex commit.
+    assert.equal(moduleRequests.length, 1);
+    assert.match(moduleRequests[0], new RegExp("^https://raw\\.githubusercontent\\.com/civita-network/" +
+      "civita-experimental-database-schema/[0-9a-f]{40}/" + temporalModulePath.replace(/\./g, "\\.") + "$"));
+    assert.ok(moduleRequests[0].includes("/" + sourceRef + "/"));
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("temporal illustration follows the marker conventions and draws large cycle counts as an envelope", async () => {
+  const { page, errors, close } = await open();
+  try {
+    await select(page, "temporal_parametrizations");
+    // Rectangular, ten cycles starting at the upper level: every jump has an open marker at the excluded endpoint
+    // (two per cycle, minus the terminal boundary, where no new cycle starts), and no line crosses a jump. Each of the
+    // twenty levels starts with a filled marker, and the terminal value (left limit) is filled.
+    let preview = await openTemporalTerm(page, "rectangular");
+    assert.deepEqual(await markerCounts(preview), { polylines: 20, bands: 0, filled: 21, open: 19 });
+    // Repeated sequence of two continuous linear constituents: filled markers only at the beginning and terminal value.
+    preview = await openTemporalTerm(page, "repeated_sequence");
+    const sequence = await markerCounts(preview);
+    assert.equal(sequence.open, 0);
+    assert.equal(sequence.filled, 2);
+    // Tabulated without interpolation: discrete markers only.
+    preview = await openTemporalTerm(page, "tabulated");
+    assert.deepEqual(await markerCounts(preview), { polylines: 0, bands: 0, filled: 4, open: 0 });
+    // Sinusoidal, two million cycles: an envelope instead of individual cycles, rendered promptly.
+    preview = await openTemporalTerm(page, "sinusoidal");
+    assert.deepEqual(await markerCounts(preview), { polylines: 0, bands: 1, filled: 0, open: 0 });
+    assert.match(await preview.locator('p[role="status"]').textContent(), /drawn as their envelope/);
+    // Zooming to the first second resolves five cycles, beginning at the minimum (zero phase, cosine convention).
+    const inputs = preview.locator("input");
+    await inputs.nth(0).fill("0");
+    await inputs.nth(1).fill("1");
+    const started = Date.now();
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => node.querySelectorAll("polyline").length === 1, await preview.locator("svg").elementHandle());
+    assert.ok(Date.now() - started < 5000);
+    assert.match(await preview.locator('p[role="status"]').textContent(), /Cycles in view: 5\./);
+    const lowest = await preview.locator("svg").evaluate((svg) => {
+      const points = svg.querySelector("polyline").getAttribute("points").trim().split(" ").map((pair) => pair.split(",").map(Number));
+      const maxY = Math.max(...points.map(([, y]) => y));
+      return Math.abs(points[0][1] - maxY) < 0.5;
+    });
+    assert.equal(lowest, true);
+    // An inconsistent stage reports the module's error code and draws nothing.
+    await preview.locator("textarea").fill(JSON.stringify({ type: "sinusoidal", begin_time: 0,
+      parameters: { minimum_value: 0, maximum_value: 1, frequency: 2, period: 1, phase: 0, number_of_cycles: 1 } }));
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await preview.locator(".temporal-message.error").waitFor();
+    assert.match(await preview.locator(".temporal-message.error").textContent(), /periodic_relation_inconsistent/);
+    assert.equal(await preview.locator("svg > *").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("mobile layout keeps the temporal illustration usable without horizontal overflow", async () => {
+  for (const width of [390, 360]) {
+    const { page, errors, close } = await open({}, { width, height: 800 });
+    try {
+      await select(page, "temporal_parametrizations");
+      const preview = await openTemporalTerm(page, "trapezoidal");
+      const box = await preview.locator("svg").boundingBox();
+      assert.ok(box.width <= width, "plot width " + box.width);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 0, "horizontal overflow " + overflow + " px at " + width + " px");
+      assert.ok(await preview.getByRole("button", { name: "Draw" }).isVisible());
       assert.deepEqual(errors, []);
     } finally {
       await close();
