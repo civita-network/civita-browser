@@ -749,7 +749,7 @@ test("Geometry Standards is a controlled vocabulary with nine terms linked to th
       navigation: document.querySelector("#navigation").textContent
     }));
     assert.deepEqual(registration.libraries, ["geometry-library", "reinforcement-library"]);
-    assert.deepEqual(registration.vocabularies, ["bar-designations", "geometry-standards"]);
+    assert.deepEqual(registration.vocabularies, ["bar-designations", "geometry-standards", "units"]);
     assert.doesNotMatch(registration.navigation, /Standardized Geometry Library/);
     await select(page, "geometry-library");
     assert.equal(await page.locator("#count").textContent(), "8 geometry types");
@@ -1002,6 +1002,8 @@ const BASELINE_INVENTORY = {
   "reinforcement-library": ["library", "civita-schema:libraries/reinforcements/reinforcement_library.json"],
   "bar-designations": ["vocabulary", "civita-schema:libraries/reinforcements/bar_designations.json"],
   "geometry-standards": ["vocabulary", "civita-schema:libraries/geometry/geometry_standards.json"],
+  // CIVITA-ADR-0017: the CIVITA-wide Units Library, added to Global Resources after the reorganization.
+  "units": ["vocabulary", "civita-schema:libraries/units/units_types.json"],
   "experimental-database": ["overview", "civita-experimental-database-schema:database_hierarchy.json"],
   ...Object.fromEntries(["aggregate_types", "air_entrainment_types", "cement_types", "fiber_types", "fly_ash_classes",
     "hydration_accelerator_types", "materials_class", "reinforcement_material_types", "rheology_modifier_types",
@@ -1020,7 +1022,7 @@ test("published resource inventory, identifiers, sources and draft notices are u
     [route.id, [route.kind, route.source ? route.source.repository + ":" + route.source.path : null]])));
   assert.deepEqual(inventory, BASELINE_INVENTORY);
   const notices = await page.evaluate(() => [...routes.values()].filter((route) => route.notice).map((route) => route.id).sort());
-  assert.deepEqual(notices, ["boundary-interfaces", "tests"]);
+  assert.deepEqual(notices, ["boundary-interfaces", "tests", "units"]);
   for (const id of unpublished) assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
   assert.deepEqual(errors, []);
   await close();
@@ -1136,11 +1138,11 @@ test("Global Resources and the other components keep their navigation", async ()
     return { categories, planned };
   });
   assert.deepEqual(groups.categories, [["Libraries", ["Geometry Library", "Reinforcement Library"]],
-    ["Controlled Vocabularies", ["Bar Designations", "Geometry Standards"]]]);
+    ["Controlled Vocabularies", ["Bar Designations", "Geometry Standards", "Units"]]]);
   assert.deepEqual(groups.planned, ["Computational Database", "Parameter Identification", "Validation", "Benchmarking"].map((label) =>
     [label, ["Libraries", "Controlled Vocabularies", "Entities"]]));
   // Global vocabularies and libraries are not duplicated within the Experimental Database (BR-ORG-07).
-  assert.equal(await page.locator("#tree-experimental-database").locator("button", { hasText: /Geometry Library|Geometry Standards|Reinforcement Library|Bar Designations/ }).count(), 0);
+  assert.equal(await page.locator("#tree-experimental-database").locator("button", { hasText: /Geometry Library|Geometry Standards|Reinforcement Library|Bar Designations|^Units$/ }).count(), 0);
   await select(page, "geometry-standards");
   const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related resources" });
   assert.deepEqual(await related.locator("button").allTextContents(), ["Geometry Library", "Geometries"]);
@@ -1288,4 +1290,121 @@ test("narrow layout keeps entity navigation usable without horizontal overflow",
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   assert.deepEqual(errors, []);
   await close();
+});
+
+// CIVITA-ADR-0017 (Task 08.09, UL-T00): the CIVITA-wide Units Library under Global Resources -> Controlled Vocabularies.
+const unitsRaw = "https://raw.githubusercontent.com/civita-network/civita-schema/main/libraries/units/units_types.json";
+const unitsTransferSha256 = "a132c6d71fac98cb696b85910e5931967ee12824b820ce2c97e8a27c555a1a90";
+async function authoritativeUnits() {
+  const response = await fetch(unitsRaw, { cache: "no-store" });
+  assert.equal(response.ok, true, "civita-schema units_types.json HTTP " + response.status);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  return { bytes, data: JSON.parse(bytes.toString("utf8")) };
+}
+
+test("Units is a global controlled vocabulary showing every authoritative identifier and its metadata", async () => {
+  const { bytes, data } = await authoritativeUnits();
+  const { createHash } = await import("node:crypto");
+  // The Browser reads the transferred file unchanged; a later approved revision updates this expectation.
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), unitsTransferSha256);
+  const { page, errors, close } = await open();
+  try {
+    const route = await page.evaluate(() => {
+      const units = routes.get("units");
+      return { kind: units.kind, label: units.label, source: units.source, pinned: units.pinRevision };
+    });
+    assert.deepEqual(route, { kind: "vocabulary", label: "Units", pinned: true,
+      source: { owner: "civita-network", repository: "civita-schema", ref: "main", path: "libraries/units/units_types.json" } });
+    // Navigation: Global Resources -> Controlled Vocabularies -> Units, never under the Experimental Database.
+    const path = await page.evaluate(() => {
+      const button = routes.get("units").button;
+      const labels = [];
+      for (let node = button.parentElement; node; node = node.parentElement) {
+        if (node.tagName === "DETAILS") labels.unshift(node.querySelector(":scope > summary").textContent.trim());
+      }
+      return labels;
+    });
+    assert.deepEqual(path, ["Global Resources", "Controlled Vocabularies"]);
+    assert.equal(await page.locator("#tree-experimental-database").locator("button", { hasText: /^Units$/ }).count(), 0);
+
+    await select(page, "units");
+    assert.equal(await page.locator("#page-title").textContent(), "Units");
+    const total = data.entries.length;
+    assert.equal(total, 285);
+    assert.equal(await page.locator("#count").textContent(), total + " units");
+    assert.equal(await page.locator("#catalog-title").textContent(), "Unit identifiers");
+    // Every identifier, in authoritative order.
+    const shown = await page.locator("#entries details.entry .entry-title").allTextContents();
+    assert.deepEqual(shown, data.entries);
+    // File-level metadata.
+    const metadata = await page.locator("#metadata").textContent();
+    assert.match(metadata, /units/);
+    assert.match(metadata, /Version 1\.0/);
+    assert.equal(await page.locator("#description").textContent(), data.description);
+    assert.match(await page.locator("#notice").textContent(), /CIVITA-wide Units Library/);
+    assert.equal(await page.locator("#conventions-title").textContent(), "Vocabulary metadata");
+    const notes = await page.locator("#conventions-content").textContent();
+    assert.ok(notes.includes(data.naming_convention) && notes.includes(data.vocabulary_name));
+    // Authoritative sources: GitHub source resolved to one civita-schema commit, JSON, provenance and README.
+    assert.match(await page.locator("#source-link").getAttribute("href"),
+      /^https:\/\/github\.com\/civita-network\/civita-schema\/blob\/[0-9a-f]{40}\/libraries\/units\/units_types\.json$/);
+    const documents = page.locator("#resource-links .resource-link-group").filter({ hasText: "Authoritative sources" }).locator("a");
+    assert.deepEqual(await documents.allTextContents(), ["Units Library JSON", "Transfer provenance", "README"]);
+    const jsonLink = await documents.first().getAttribute("href");
+    assert.match(jsonLink, /\/civita-schema\/blob\/[0-9a-f]{40}\/libraries\/units\/units_types\.json$/);
+    // The linked revision serves the complete file byte for byte (raw download).
+    const raw = jsonLink.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/");
+    const downloaded = Buffer.from(await (await fetch(raw)).arrayBuffer());
+    assert.equal(downloaded.equals(bytes), true);
+
+    // Search (case-insensitive, as for every vocabulary) and the identifier filter.
+    await page.locator("#search").fill("MPa");
+    const mpa = data.entries.filter((unit) => unit.toLowerCase().replace(/[_-]/g, " ").includes("mpa"));
+    assert.equal(await page.locator("#count").textContent(), mpa.length + " of " + total + " units");
+    assert.deepEqual(await page.locator("#entries details.entry:visible .entry-title").allTextContents(), mpa);
+    await page.locator("#search").fill("no such unit");
+    assert.equal(await page.locator("#count").textContent(), "0 of " + total + " units");
+    await page.locator("#search").fill("");
+    assert.equal(await page.locator("#filter-label").textContent(), "Identifier starts with");
+    const kChoice = await page.locator("#filter option", { hasText: /^K$/ }).getAttribute("value");
+    await page.locator("#filter").selectOption(kChoice);
+    const startsWithK = data.entries.filter((unit) => unit[0].toUpperCase() === "K");
+    assert.equal(await page.locator("#count").textContent(), startsWithK.length + " of " + total + " units");
+    await page.locator("#filter").selectOption("");
+    assert.equal(await page.locator("#count").textContent(), total + " units");
+
+    // The Overview lists Units under Controlled Vocabularies.
+    await select(page, "overview");
+    const vocabularies = await landingSection(page, "Controlled Vocabularies").locator("button, a").allTextContents();
+    assert.ok(vocabularies.includes("Units"), vocabularies.join(", "));
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("Units does not duplicate unit definitions in the Browser source", () => {
+  // Identifiers are read from civita-schema at runtime; the page source holds none of the distinctive entries.
+  for (const unit of ["yyyy-mm-dd_hh-mm-ss", "N_mm_mm2", "mW_mmK", "cal_gC", "microstrain_per_day", "eco_points"]) {
+    assert.equal(pageSource.includes('"' + unit + '"'), false, unit);
+  }
+});
+
+test("mobile layout keeps the Units vocabulary usable without horizontal overflow", async () => {
+  for (const width of [390, 360]) {
+    const { page, errors, close } = await open({}, { width, height: 800 });
+    try {
+      await select(page, "units");
+      assert.equal(await page.locator("#count").textContent(), "285 units");
+      await page.locator("#search").fill("degC");
+      assert.equal(await page.locator("#count").textContent(), "1 of 285 units");
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 0, "horizontal overflow " + overflow + " px at " + width + " px");
+      assert.ok(await page.locator("#source-link").isVisible());
+      assert.ok(await page.locator("#resource-links a", { hasText: "Units Library JSON" }).isVisible());
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  }
 });
