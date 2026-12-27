@@ -2218,7 +2218,10 @@
     // excluded endpoints, no line crosses a discontinuity or an undocumented interval, tabulated values are markers.
     function drawTemporalSample(svg, sample, window, components, stageDomain = window) {
       svg.replaceChildren();
-      const width = 640, height = 260, left = 64, right = 16, top = 14, bottom = 34;
+      // The drawing uses the rendered width (320 to 640 px), so the axis labels stay legible on narrow screens.
+      const rendered = svg.getBoundingClientRect().width;
+      const width = Math.round(Math.min(640, Math.max(320, rendered || 640)));
+      const height = width < 480 ? 220 : 260, left = width < 480 ? 54 : 64, right = 16, top = 14, bottom = 34;
       svg.setAttribute("viewBox", "0 0 " + width + " " + height);
       const values = [];
       for (const segment of sample.segments) for (const [, v] of segment) values.push(...v);
