@@ -1610,6 +1610,40 @@ test("temporal illustration follows the marker conventions and draws large cycle
     await page.waitForFunction((node) => /Stage 2 is not placed/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
     assert.equal(await preview.locator("svg polyline").count(), 0);
     assert.match(await preview.locator('p[role="status"]').textContent(), /only the initial value is shown/);
+    // LH-R09 / LH-R10: in a fractional final repetition (A 10 N on [0, 2], a point 30 N at 2 s, B 20 N on [2, 4]; T = 4 s,
+    // N = 1.5) the incoming constituent B governs 2 s, where the point is excluded (open); at the terminal time 6 s B is not
+    // activated and the explicitly included point governs (filled 30 N above the left limit 10 N); nothing is drawn beyond 6 s.
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [{ type: "repeated_sequence", begin_time: 0,
+      parameters: { period: 4, number_of_cycles: 1.5, sequence: [{ type: "constant", begin_time: 0, end_time: 2, parameters: { value: 10 } },
+        { type: "tabulated", parameters: { values: [[2, 30]] } }, { type: "constant", begin_time: 2, end_time: 4, parameters: { value: 20 } }] } }] }));
+    // The time window of the previous drawing is kept; show the complete history.
+    await preview.getByLabel("From t (s)").fill("0");
+    await preview.getByLabel("To t (s)").fill("6");
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => node.querySelectorAll("svg polyline").length === 3, await preview.elementHandle());
+    const terminal = await preview.locator("svg").evaluate((svg) => {
+      const at = (kind) => [...svg.querySelectorAll('circle[data-marker="' + kind + '"]')].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]);
+      const ends = [...svg.querySelectorAll("polyline")].map((line) => line.getAttribute("points").trim().split(" ").map((pair) => pair.split(",").map(Number)));
+      return { filled: at("filled"), open: at("open"), ends };
+    });
+    const right = Math.max(...terminal.ends.flat().map(([x]) => x));
+    const last = terminal.ends.find((line) => line.at(-1)[0] === right).at(-1);
+    const point = terminal.filled.filter(([x]) => Math.abs(x - right) < 0.5).sort((a, b) => a[1] - b[1]);
+    assert.ok(point.length >= 1 && point[0][1] < last[1], "the terminal point 30 N lies above the left limit 10 N: " + JSON.stringify(terminal));
+    assert.equal(terminal.open.length, 1, "the excluded point at the internal boundary 2 s: " + JSON.stringify(terminal));
+    assert.ok(terminal.open[0][0] < right && terminal.open[0][1] < last[1]);
+    assert.equal(await preview.locator(".temporal-message.error").count(), 0);
+    // LH-R10: two point stages at the same time are a structural chronology error; no value is selected and nothing is drawn.
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [constant,
+      { type: "tabulated", parameters: { values: [[5, 10]] } }, { type: "tabulated", parameters: { values: [[5, 20]] } }] }));
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => /stage_point_domain_duplicate/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
+    assert.equal(await preview.locator("svg > *").count(), 0);
+    // A point inside the interior of an interval stage is an error.
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [constant, { type: "tabulated", parameters: { values: [[2, 7]] } }] }));
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => /stage_overlap/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
+    assert.equal(await preview.locator("svg > *").count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await close();
