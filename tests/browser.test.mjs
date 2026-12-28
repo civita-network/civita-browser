@@ -2,10 +2,11 @@
 // Experimental Database Schema files are served from a local checkout (CIVITA_EXPERIMENTAL_SCHEMA_DIR, default
 // ../civita-experimental-database-schema); every other resource is fetched from GitHub. Test Types is published with its
 // approved definitions (CIVITA-ADR-EDB-0015, CIVITA-ADR-EDB-0020); Conditioning Types and Conditioning Purposes are published with their
-// approved terms (CIVITA-ADR-EDB-0016). Boundary Interface Types is not publicly registered (CIVITA-ADR-EDB-0014, BI-17);
-// the draft Tests and Boundary Interfaces entities are. The generic vocabulary capabilities are exercised on a temporary
-// copy of the page that registers the unpublished vocabulary for the test only, with the schema repository's synthetic
-// regression fixture replacing the Tests resources inside the test.
+// approved terms (CIVITA-ADR-EDB-0016). Boundary Interface Types is published from its first approved definition, the platen
+// (CIVITA-ADR-EDB-0018, BI-T07), with BI-F13 companion references. The generic vocabulary capabilities are exercised on a
+// temporary copy of the page (which registers no additional vocabulary at present), with the schema repository's synthetic
+// regression fixtures replacing the resources inside the test. Pinned resources are read from GitHub unless a test serves
+// the local checkout at a fixed test revision (pinLocal).
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -24,7 +25,8 @@ const testsSchema = JSON.parse(readSchemaFile("tests.schema.json"));
 const interfacesSchema = JSON.parse(readSchemaFile("boundary_interfaces.schema.json"));
 const pageSource = readFileSync(new URL("civita-browser.html", root), "utf8");
 const page_url = pathToFileURL(new URL("civita-browser.html", root).pathname).href;
-const unpublished = ["boundary_interface_types"];
+// No vocabulary is currently registered for tests only; Boundary Interface Types was published under BI-T07.
+const unpublished = [];
 const documentationRaw = "https://raw.githubusercontent.com/civita-network/civita-documentation/main/";
 const testFigureRaw = "https://raw.githubusercontent.com/civita-network/civita-experimental-database-schema/main/";
 const approvedTestTypes = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/test_types.json")).entries;
@@ -35,11 +37,8 @@ const conditioningPurposes = JSON.parse(readSchemaFile("concrete-experimental-da
 const registrationAnchor = '        ["water_reducer_types", "Water Reducer Types"],\n';
 // Navigation lists a vocabulary under the entities associated with it (CIVITA-ADR-INF-0008), so the test-only copy also
 // associates each test-only vocabulary with the entity whose schema references it, in schema order.
-const associationAnchors = [
-  ['          hierarchyKey: "boundary_interfaces",\n',
-    '          hierarchyKey: "boundary_interfaces",\n          vocabularies: ["boundary_interface_types"],\n']
-];
-const testOnlyRegistrations = '        ["boundary_interface_types", "Boundary Interface Types", "boundary_interface_types", { definitionField: "schema", emptyNotice: "Test-only empty notice.", related: ["boundary-interfaces"] }],\n';
+const associationAnchors = [];
+const testOnlyRegistrations = "";
 let scratch;
 let testOnlyUrl;
 
@@ -63,8 +62,28 @@ after(async () => {
 });
 
 const requested = [];
-async function open(overrides = {}, viewport = { width: 1440, height: 1000 }, url = page_url) {
+// A fixed test revision: with pinLocal, the commit of the Experimental Database Schema resolves to it, and raw files at it
+// are served from the local checkout (with overrides), so pinned resources can be tested with synthetic content.
+const TEST_REVISION = "0123456789abcdef0123456789abcdef01234567";
+const schemaPinnedRaw = "https://raw.githubusercontent.com/civita-network/civita-experimental-database-schema/" + TEST_REVISION + "/";
+async function open(overrides = {}, viewport = { width: 1440, height: 1000 }, url = page_url, { pinLocal = false } = {}) {
   const context = await browser.newContext({ viewport });
+  if (pinLocal) {
+    await context.route((target) => target.href.startsWith(
+      "https://api.github.com/repos/civita-network/civita-experimental-database-schema/commits/"), (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({ sha: TEST_REVISION }) }));
+    await context.route((target) => target.href.startsWith(schemaPinnedRaw), (route) => {
+      const path = decodeURIComponent(new URL(route.request().url()).pathname.split("/" + TEST_REVISION + "/")[1]);
+      requested.push(path);
+      let body;
+      try { body = overrides[path] ?? readSchemaFile(path); } catch {
+        return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "Not found" });
+      }
+      const contentType = path.endsWith(".svg") ? "image/svg+xml" : "application/json";
+      return route.fulfill({ status: 200, contentType, headers: { "access-control-allow-origin": "*" }, body });
+    });
+  }
   await context.route((url) => url.href.startsWith(schemaRaw), (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname.split("/main/")[1]);
     requested.push(path);
@@ -129,20 +148,22 @@ test("navigation registers Tests after Specimens with its three vocabularies, wi
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
   assert.deepEqual(entities.slice(-4), ["Specimens", "Tests", "Boundary Interfaces", "Loading Histories"]);
   const vocabularies = await page.evaluate(() => experimentalResources.vocabulary.map(({ id, label }) => id + " " + label));
-  assert.equal(vocabularies.some((item) => /boundary_interface_types|Boundary Interface Types/.test(item)), false);
+  assert.equal(vocabularies.filter((item) => /boundary_interface_types|Boundary Interface Types/.test(item)).join(),
+    "boundary_interface_types Boundary Interface Types");
   assert.equal(vocabularies.filter((item) => /test_types|Test Types/.test(item)).join(), "test_types Test Types");
   assert.equal(vocabularies.filter((item) => /conditioning|Conditioning/.test(item)).join(),
     "conditioning_types Conditioning Types,conditioning_purposes Conditioning Purposes");
   for (const id of ["test_types", "conditioning_types", "conditioning_purposes"]) assert.ok(ids.includes(id), id);
   const labels = await page.locator("#navigation").textContent();
-  assert.equal(labels.includes("Boundary Interface Types"), false);
+  assert.equal(labels.includes("Boundary Interface Types"), true);
   assert.deepEqual(await page.locator("#tree-tests [data-kind=\"vocabulary\"]").allTextContents(),
     ["Test Types", "Conditioning Types", "Conditioning Purposes"]);
   const paths = await page.evaluate(() => [...routes.values()].map((route) => route.source?.path ?? ""));
   for (const file of ["test_types.json", "conditioning_types.json", "conditioning_purposes.json"]) {
     assert.equal(paths.filter((path) => path.endsWith("/" + file)).join(), "concrete-experimental-database-vocab/" + file);
   }
-  assert.equal(paths.some((path) => path.endsWith("boundary_interface_types.json")), false);
+  assert.equal(paths.filter((path) => path.endsWith("boundary_interface_types.json")).join(),
+    "concrete-experimental-database-vocab/boundary_interface_types.json");
   for (const legacy of ["test_types_library", "curing_conditions", "tests_schema", "observed_mechanisms",
     "thermal_boundary_conditions", "hygral_boundary_conditions", "devices_and_supports"]) {
     assert.equal(paths.some((path) => path.includes(legacy)), false, legacy);
@@ -240,7 +261,8 @@ test("Tests entity shows the 14 authoritative properties, draft status and devel
 
 test("previous vocabulary deep links fall back like any unknown resource", async () => {
   const { page, errors, close } = await open();
-  const fallback = await page.evaluate((ids) => ids.map((id) => (routes.get(id) ?? routes.get(initialResource)).id), unpublished);
+  const fallback = await page.evaluate((ids) => ids.map((id) => (routes.get(id) ?? routes.get(initialResource)).id),
+    ["devices_and_supports"]);
   assert.deepEqual(fallback, ["overview"]);
   assert.equal(await page.locator("#page-title").textContent(), "CIVITA Browser");
   assert.deepEqual(errors, []);
@@ -558,12 +580,19 @@ test("Boundary Interfaces is registered as an Experimental Database entity with 
   assert.equal(entities.length, 12);
   const ids = await page.evaluate(() => [...routes.keys()]);
   // Boundary Interface Roles (CIVITA-ADR-EDB-0021) is an approved Loading Histories vocabulary; Boundary Interface Types
-  // remains unregistered.
-  assert.equal(ids.filter((id) => /boundary/.test(id)).join(), "boundary-interfaces,boundary_interface_roles");
-  // Displayed in the menu under the Experimental Database entities.
+  // is published under BI-T07 (CIVITA-ADR-EDB-0018).
+  assert.deepEqual(ids.filter((id) => /boundary/.test(id)).sort(),
+    ["boundary-interfaces", "boundary_interface_roles", "boundary_interface_types"]);
+  // Displayed in the menu under the Experimental Database entities, with Boundary Interface Types under its entity.
   const menu = await page.locator("#tree-experimental-database .resource").allTextContents();
   assert.ok(menu.includes("Boundary Interfaces"));
-  assert.equal(menu.includes("Boundary Interface Types"), false);
+  assert.ok(menu.includes("Boundary Interface Types"));
+  const types = await page.evaluate(() => {
+    const { kind, source, pinRevision, definitionField, boundaryInterfaceCompanions } = routes.get("boundary_interface_types");
+    return { kind, path: source.path, pinRevision, definitionField, boundaryInterfaceCompanions };
+  });
+  assert.deepEqual(types, { kind: "vocabulary", path: "concrete-experimental-database-vocab/boundary_interface_types.json",
+    pinRevision: true, definitionField: "schema", boundaryInterfaceCompanions: true });
   assert.deepEqual(errors, []);
   await close();
 });
@@ -595,9 +624,9 @@ test("Boundary Interfaces entity shows the seven common properties, draft status
   const notice = page.locator("#notice");
   assert.equal(await notice.isVisible(), true);
   const noticeText = await notice.textContent();
-  for (const phrase of ["Draft for scientific inspection", "CIVITA-ADR-EDB-0014", "approved", "common infrastructure is implemented",
-    "Individual boundary interface types are not yet available", "type-specific", "no Boundary Interface record can be accepted",
-    "ingestion is not available", "published separately after its scientific approval", "not a formal release"]) {
+  for (const phrase of ["Draft for scientific inspection", "CIVITA-ADR-EDB-0014", "approved and implemented", "type-specific",
+    "only scientifically approved boundary interface types are admissible", "platen", "CIVITA-ADR-EDB-0018",
+    "further types will be added after their scientific approval", "ingestion are not yet available", "not a formal release"]) {
     assert.ok(noticeText.includes(phrase), phrase);
   }
 
@@ -616,19 +645,19 @@ test("Boundary Interfaces entity shows the seven common properties, draft status
   const files = await expand(entry(page.locator("#entries"), "supporting_files"));
   assert.match(await files.textContent(), /Unique Items\s*(true|Yes)/i);
 
-  // The vocabulary reference links to the authoritative repository file, without a Browser view.
+  // The vocabulary reference links to the authoritative repository file; the source property stays fail closed.
   const type = await expand(entry(page.locator("#entries"), "boundary_interface_type"));
-  assert.ok((await type.textContent()).includes("Any value (no value is admissible)"));
-  const reference = type.locator("a", { hasText: interfacesSchema.properties.boundary_interface_type["x-civita-vocabulary"] });
+  assert.ok((await type.textContent()).includes(interfacesSchema.properties.boundary_interface_type["x-civita-vocabulary"]));
+  const reference = type.locator("a", { hasText: interfacesSchema.properties.boundary_interface_type["x-civita-vocabulary"] }).first();
   assert.equal(await reference.getAttribute("href"),
     "https://github.com/civita-network/civita-experimental-database-schema/blob/main/concrete-experimental-database-vocab/boundary_interface_types.json");
-  assert.equal(await type.locator("details.linked-terms").count(), 0);
 
-  // Related entities: the parent Test only, without the unpublished vocabulary.
+  // Related entities: the parent Test; Boundary Interface Types is listed among the controlled vocabularies.
   const related = page.locator("#resource-links .resource-link-group").filter({ hasText: "Related entities" });
   assert.deepEqual(await related.locator("button").allTextContents(), ["Tests"]);
-  assert.equal(/Boundary Interface Types|Controlled vocabularies/.test(await page.locator("#resource-links").textContent()), false);
-  assert.equal(/synthetic|platen|bearing_pad|moisture_sealing/i.test(await page.locator("main").textContent()), false);
+  const vocabularyLinks = page.locator("#resource-links .resource-link-group").filter({ hasText: "Controlled vocabularies" });
+  assert.ok((await vocabularyLinks.locator("button").allTextContents()).includes("Boundary Interface Types"));
+  assert.equal(/synthetic|bearing_pad|moisture_sealing/i.test(await page.locator("main").textContent()), false);
   await related.getByRole("button", { name: "Tests", exact: true }).click();
   await page.waitForFunction(() => selected?.id === "tests" && !request, null, { timeout: 30000 });
   await settled(page);
@@ -637,16 +666,28 @@ test("Boundary Interfaces entity shows the seven common properties, draft status
   await close();
 });
 
-test("test-only registration: synthetic boundary interface definitions render through the generic definition field", async () => {
+function syntheticBoundaryInterfaceOverrides({ adopted = true, vocabulary } = {}) {
   const fixture = JSON.parse(readSchemaFile("tests/fixtures/synthetic_boundary_interfaces_resources.json"));
   assert.equal(fixture.metadata.synthetic, true);
   const schema = structuredClone(interfacesSchema);
   schema.$defs.boundary_interface_types.$defs = fixture.boundary_interface_type_definitions;
   schema.$defs.shared = { $defs: fixture.shared_definitions };
-  const { page, errors, close } = await open({
-    "boundary_interfaces.schema.json": JSON.stringify(schema),
-    "concrete-experimental-database-vocab/boundary_interface_types.json": JSON.stringify(fixture.boundary_interface_types)
-  }, undefined, testOnlyUrl);
+  const integrity = JSON.parse(readSchemaFile("boundary-interface-figures/integrity.json"));
+  if (adopted) integrity.illustrations.synthetic_alpha = fixture.figure_integrity.illustrations.synthetic_alpha;
+  return {
+    fixture,
+    overrides: {
+      ...fixture.companion_files,
+      "boundary_interfaces.schema.json": JSON.stringify(schema),
+      "concrete-experimental-database-vocab/boundary_interface_types.json": JSON.stringify(vocabulary ?? fixture.boundary_interface_types),
+      "boundary-interface-figures/integrity.json": JSON.stringify(integrity)
+    }
+  };
+}
+
+test("synthetic boundary interface definitions render through the generic definition field with BI-F13 companions", async () => {
+  const { overrides } = syntheticBoundaryInterfaceOverrides();
+  const { page, errors, close } = await open(overrides, undefined, page_url, { pinLocal: true });
   await select(page, "boundary_interface_types");
   assert.equal(await page.locator("#count").textContent(), "3 terms");
   assert.equal(await page.locator("#notice").isHidden(), true);
@@ -656,9 +697,19 @@ test("test-only registration: synthetic boundary interface definitions render th
   const alpha = await expand(entry(page.locator("#entries"), "synthetic_alpha"));
   const text = await alpha.textContent();
   for (const expected of ["Synthetic scope statement.", "Synthetic limitations statement.", "synthetic_alpha_term", "Ambiguous",
-    "synthetic-figures/synthetic_alpha.svg", "synthetic-docs/synthetic_alpha.md"]) {
+    "concrete-experimental-database-vocab/boundary_interface_types/synthetic_alpha/synthetic_alpha.md"]) {
     assert.ok(text.includes(expected), expected);
   }
+  // The companion documentation links to the pinned revision; the adopted illustration is loaded from the asset path built
+  // from the canonical identifier, at the same revision, with the caption.
+  const companions = alpha.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Companion documentation/ }) });
+  assert.equal(await companions.locator("a", { hasText: /synthetic_alpha\.md$/ }).getAttribute("href"),
+    "https://github.com/civita-network/civita-experimental-database-schema/blob/" + TEST_REVISION +
+    "/concrete-experimental-database-vocab/boundary_interface_types/synthetic_alpha/synthetic_alpha.md");
+  const image = companions.locator(".figure-panel img");
+  await image.waitFor({ state: "attached" });
+  assert.equal(await image.getAttribute("src"), schemaPinnedRaw + "boundary-interface-figures/generated/synthetic_alpha.svg");
+  assert.ok((await companions.locator("figcaption").textContent()).includes("Synthetic reference illustration."));
   const definition = alpha.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Definition$/ }) });
   const nested = definition.locator("details.nested-schema").filter({ hasText: "Nested properties" }).first();
   await nested.waitFor();
@@ -674,6 +725,114 @@ test("test-only registration: synthetic boundary interface definitions render th
   await close();
 });
 
+// CIVITA-ADR-EDB-0018, BI-T07: the published platen, read from GitHub at a resolved commit (pinRevision).
+const ACCEPTED_PLATEN_SVG = "e0b6e871ce401c375b7f41178aa86b9b60429f009b63d418269316f0cc6d7152";
+test("Boundary Interface Types publishes the platen with its definition, documentation and adopted illustration", async () => {
+  const figureRequests = [];
+  const { page, errors, close } = await open();
+  page.on("request", (request) => { if (/boundary-interface-figures\//.test(request.url())) figureRequests.push(request.url()); });
+  try {
+    await select(page, "boundary_interface_types");
+    const sourceRef = (await page.locator("#source-link").getAttribute("href")).match(/\/blob\/([0-9a-f]{40})\//)?.[1];
+    assert.ok(sourceRef);
+    const vocabulary = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/boundary_interface_types.json"));
+    assert.equal(await page.locator("#count").textContent(), vocabulary.entries.length === 1 ? "1 term" : vocabulary.entries.length + " terms");
+    assert.deepEqual(await page.locator("#entries details.entry .entry-title").allTextContents(), vocabulary.entries.map(({ term }) => term));
+    const platen = await expand(entry(page.locator("#entries"), "platen"));
+    const definition = platen.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Definition$/ }) });
+    await definition.locator("details.nested-schema").first().waitFor();
+    const companions = platen.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Companion documentation/ }) });
+    assert.equal(await companions.locator("a", { hasText: /platen\.md$/ }).getAttribute("href"),
+      "https://github.com/civita-network/civita-experimental-database-schema/blob/" + sourceRef +
+      "/concrete-experimental-database-vocab/boundary_interface_types/platen/platen.md");
+    const image = companions.locator(".figure-panel img");
+    await image.waitFor({ state: "attached", timeout: 30000 });
+    const src = await image.getAttribute("src");
+    assert.equal(src, "https://raw.githubusercontent.com/civita-network/civita-experimental-database-schema/" + sourceRef +
+      "/boundary-interface-figures/generated/platen.svg");
+    await page.waitForFunction(() => document.querySelector(".figure-panel img")?.complete, null, { timeout: 30000 });
+    assert.ok(await image.evaluate((node) => node.naturalWidth > 0));
+    // The authoritative SVG at that commit is the accepted illustration (BI-T02 closure).
+    const bytes = await page.evaluate(async (url) => {
+      const buffer = await (await fetch(url, { credentials: "omit" })).arrayBuffer();
+      const digest = await crypto.subtle.digest("SHA-256", buffer);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }, src);
+    assert.equal(bytes, ACCEPTED_PLATEN_SVG);
+    // The accepted caption, with its restricted markup rendered as elements, never as raw markup.
+    const caption = companions.locator("figcaption .figure-caption-text");
+    assert.equal(await caption.locator("code").first().textContent(), "platen");
+    assert.deepEqual(await caption.locator("strong").allTextContents(), ["c", "n"]);
+    assert.deepEqual(await caption.locator("sub").allTextContents(), ["x", "y", "z"]);
+    const text = await caption.textContent();
+    assert.equal(/`|\*\*|<sub>/.test(text), false);
+    assert.ok(text.endsWith("Layer and film thicknesses are exaggerated for clarity."));
+    const links = await companions.locator(".figure-links a").evaluateAll((nodes) => nodes.map((node) => node.href));
+    for (const path of ["generated/platen.svg", "generated/platen.pdf", "tikz/platen.tex"]) {
+      assert.ok(links.includes("https://github.com/civita-network/civita-experimental-database-schema/blob/" + sourceRef +
+        "/boundary-interface-figures/" + path), path);
+    }
+    assert.ok(figureRequests.every((url) => url.includes("/" + sourceRef + "/")), figureRequests.join());
+    assert.equal(/candidate_pending_adoption|bearing_pad|moisture_sealing/.test(await page.locator("main").textContent()), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("BI-F13: unsafe or unadopted companion references are never followed", async () => {
+  const fixture = JSON.parse(readSchemaFile("tests/fixtures/synthetic_boundary_interfaces_resources.json"));
+  const cases = [
+    ["https://example.invalid/x.svg", "URLs are not admissible"],
+    ["//example.invalid/x.svg", "URLs are not admissible"],
+    ["/boundary-interface-figures/generated/synthetic_alpha.svg", "absolute paths"],
+    ["boundary-interface-figures/generated/../generated/synthetic_alpha.svg", "segments"],
+    ["boundary-interface-figures\\generated\\synthetic_alpha.svg", "only / separates"],
+    ["boundary-interface-figures/generated/synthetic_beta.svg", "must be boundary-interface-figures/generated/synthetic_alpha.svg"],
+    ["boundary-interface-figures/tikz/synthetic_alpha.svg", "must be boundary-interface-figures/generated/synthetic_alpha.svg"]
+  ];
+  for (const [file, reason] of cases) {
+    const vocabulary = structuredClone(fixture.boundary_interface_types);
+    vocabulary.entries[0].illustrations[0].file = file;
+    vocabulary.entries[0].documentation = ["https://example.invalid/doc.md", "concrete-experimental-database-vocab/boundary_interface_types/synthetic_beta/x.md"];
+    const { overrides } = syntheticBoundaryInterfaceOverrides({ vocabulary });
+    const external = [];
+    const { page, errors, close } = await open(overrides, undefined, page_url, { pinLocal: true });
+    page.on("request", (request) => { if (request.url().includes("example.invalid")) external.push(request.url()); });
+    try {
+      await select(page, "boundary_interface_types");
+      const alpha = await expand(entry(page.locator("#entries"), "synthetic_alpha"));
+      const companions = alpha.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Companion documentation/ }) });
+      const text = await companions.textContent();
+      assert.ok(text.includes("Illustration not shown (") && text.includes(reason), file + ": " + text);
+      assert.equal(await companions.locator("img").count(), 0, file);
+      assert.equal(await companions.locator("a").count(), 0, file);
+      assert.equal((text.match(/Reference not shown/g) ?? []).length, 2);
+      assert.deepEqual(external, []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  }
+  // A valid reference whose illustration is not adopted at the pinned revision is not shown.
+  const { overrides } = syntheticBoundaryInterfaceOverrides({ adopted: false });
+  const { page, errors, close } = await open(overrides, undefined, page_url, { pinLocal: true });
+  try {
+    await select(page, "boundary_interface_types");
+    const alpha = await expand(entry(page.locator("#entries"), "synthetic_alpha"));
+    const companions = alpha.locator(".entry-field").filter({ has: page.locator("h3", { hasText: /^Companion documentation/ }) });
+    await companions.locator(".figure-error").waitFor();
+    assert.match(await companions.textContent(), /not registered as adopted/);
+    assert.equal(await companions.locator("img").count(), 0);
+    // Types without illustrations show their entries without a figure.
+    const beta = await expand(entry(page.locator("#entries"), "synthetic_beta"));
+    assert.match(await beta.textContent(), /No companion documentation or illustration is referenced/);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
 test("mobile layout keeps Boundary Interfaces navigation usable", async () => {
   const { page, errors, close } = await open({}, { width: 390, height: 844 });
   await page.locator("#navigation-toggle").click();
@@ -682,6 +841,12 @@ test("mobile layout keeps Boundary Interfaces navigation usable", async () => {
   assert.equal(await page.locator("#count").textContent(), "7 properties");
   assert.equal(await page.locator("#notice").isVisible(), true);
   assert.equal(await page.locator("#navigation").isHidden(), true);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.locator("#navigation-toggle").click();
+  await page.locator("#navigation").waitFor({ state: "visible" });
+  await select(page, "boundary_interface_types");
+  const platen = await expand(entry(page.locator("#entries"), "platen"));
+  await platen.locator(".figure-panel img").waitFor({ state: "attached", timeout: 30000 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   assert.deepEqual(errors, []);
   await close();
@@ -1025,7 +1190,7 @@ const BASELINE_INVENTORY = {
   ...Object.fromEntries(["aggregate_types", "air_entrainment_types", "cement_types", "fiber_types", "fly_ash_classes",
     "hydration_accelerator_types", "materials_class", "reinforcement_material_types", "rheology_modifier_types",
     "structural_form_types", "superplasticizer_types", "water_reducer_types", "test_types", "conditioning_types",
-    "conditioning_purposes"].map((id) =>
+    "conditioning_purposes", "boundary_interface_types"].map((id) =>
     [id, ["vocabulary", "civita-experimental-database-schema:" + vocabularyFolder + id + ".json"]])),
   "source-types": ["vocabulary", "civita-experimental-database-schema:" + vocabularyFolder + "source_types.json"],
   ...Object.fromEntries(["boundary_interfaces", "geometries", "keywords", "literature_sources", "material_batches",
@@ -1184,7 +1349,7 @@ test("entity pages give access to associated vocabularies, libraries and related
     "specimens": [["Controlled vocabularies", ["Structural Form Types"]],
       ["Related entities", ["Material Batches", "Geometries", "Reinforcement Layouts", "Printing Variables"]]],
     "tests": [["Controlled vocabularies", ["Test Types", "Conditioning Types", "Conditioning Purposes"]], ["Related entities", ["Specimens"]]],
-    "boundary-interfaces": [["Related entities", ["Tests"]]],
+    "boundary-interfaces": [["Controlled vocabularies", ["Boundary Interface Types"]], ["Related entities", ["Tests"]]],
     // CIVITA-ADR-EDB-0021: the twelve vocabularies in schema order, then the CIVITA-wide Units Library.
     "loading-histories": [["Controlled vocabularies", ["Loading Categories", "Loading Quantities", "Condition Bases",
       "Loading History Qualifiers", "Environmental Media", "Chemical Species", "Pressure References", "Boundary Interface Roles",
