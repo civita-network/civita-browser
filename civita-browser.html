@@ -2656,7 +2656,7 @@
               let panel = panels.find((candidate) => temporal.comparable(candidate.temporal, quantity) ||
                 (!candidate.temporal?.quantity && !quantity?.quantity && candidate.temporal?.role === quantity?.role));
               if (!panel) {
-                panel = { temporal: quantity, label: temporalLabel(quantity), segments: [], points: [], openMarkers: [], filled: [], bands: [], components: 1 };
+                panel = { temporal: quantity, label: temporalLabel(quantity), segments: [], points: [], openMarkers: [], filled: [], excluded: [], bands: [], components: 1 };
                 panels.push(panel);
               }
               return panel;
@@ -2670,7 +2670,13 @@
               panel.segments.push(...part.segments);
               panel.points.push(...part.points);
               panel.openMarkers.push(...part.openMarkers);
-              panel.filled.push(...stageFilledMarkers(part, [stage.begin, stage.end]));
+              // Governing and overridden endpoints (LH-R09.11, LH-R15): a stage endpoint is a filled marker only where that stage
+              // governs the assembled history, as located by the shared temporal module; an outgoing endpoint overridden by an
+              // incoming stage at a shared boundary is an excluded (open) endpoint.
+              for (const marker of stageFilledMarkers(part, [stage.begin, stage.end])) {
+                const governing = temporal.locateStage(stages, marker[0], "right", {});
+                (governing?.index === index ? panel.filled : panel.excluded).push(marker);
+              }
               if (part.band) panel.bands.push(part.band);
               panel.components = Math.max(panel.components, (part.temporal?.valueType === "vector" ? 3 : 1),
                 ...[...part.segments.flat(), ...part.points].map(([, v]) => v.length));
@@ -2694,7 +2700,10 @@
             if (derived.length) notes.push(number + " derived: " + derived.map(([name, value]) => name + " = " +
               (Array.isArray(value) ? "[" + value.map(formatNumber).join(", ") + "]" : formatNumber(value))).join("; ") + ".");
           });
-          // A shared stage boundary is marked once.
+          // A shared stage boundary is marked once. An overridden outgoing endpoint is drawn open unless the governing value
+          // coincides with it (a continuous boundary), where the filled marker of the incoming stage represents it.
+          const coincide = (a, b) => Math.abs(a[0] - b[0]) <= 1e-9 * Math.max(1, Math.abs(a[0])) &&
+            a[1].length === b[1].length && a[1].every((value, k) => Math.abs(value - b[1][k]) <= 1e-9 * Math.max(1, Math.abs(value)));
           for (const panel of panels) {
             const seen = new Set();
             panel.filled = panel.filled.filter(([t, v]) => {
@@ -2703,6 +2712,9 @@
               seen.add(key);
               return true;
             });
+            for (const marker of panel.excluded) {
+              if (!panel.filled.some((filled) => coincide(filled, marker)) && !panel.openMarkers.some((open) => coincide(open, marker))) panel.openMarkers.push(marker);
+            }
           }
           plots.replaceChildren();
           for (const panel of panels) {

@@ -1698,7 +1698,8 @@ test("Temporal Parametrizations draws every parametrization with the temporal mo
 });
 
 test("temporal illustration follows the marker conventions and draws large cycle counts as an envelope", async () => {
-  const { page, errors, close } = await open();
+  // The temporal module is imported from the local Experimental Database checkout at a pinned test revision.
+  const { page, errors, close } = await open({}, undefined, undefined, { pinLocal: true });
   try {
     await select(page, "temporal_parametrizations");
     // Rectangular, ten cycles starting at the upper level: every jump has an open marker at the excluded endpoint
@@ -1808,6 +1809,56 @@ test("temporal illustration follows the marker conventions and draws large cycle
     await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [constant, { type: "tabulated", parameters: { values: [[2, 7]] } }] }));
     await preview.getByRole("button", { name: "Draw" }).click();
     await page.waitForFunction((node) => /stage_overlap/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
+    assert.equal(await preview.locator("svg > *").count(), 0);
+    // LH-F25 / LH-R09.11: at an interstage boundary (1 kN on [0, 1], 3 kN on [1, 2]) the incoming stage governs; its value is
+    // the filled marker and the overridden outgoing endpoint is open. The terminal value of the history (3 kN at 2 s) is filled.
+    const markers = async () => preview.locator("svg").evaluate((svg) => {
+      const at = (kind) => [...svg.querySelectorAll('circle[data-marker="' + kind + '"]')].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]);
+      return { filled: at("filled"), open: at("open") };
+    });
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [{ type: "constant", begin_time: 0, end_time: 1, parameters: { value: 1 } },
+      { type: "constant", begin_time: 1, end_time: 2, parameters: { value: 3 } }] }));
+    await preview.getByLabel("From t (s)").fill("0");
+    await preview.getByLabel("To t (s)").fill("2");
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => node.querySelectorAll("svg polyline").length === 2, await preview.elementHandle());
+    const boundary = await markers();
+    const middle = (boundary.filled.map(([x]) => x).reduce((a, b) => Math.max(a, b)) + boundary.filled.map(([x]) => x).reduce((a, b) => Math.min(a, b))) / 2;
+    const atBoundary = (list) => list.filter(([x]) => Math.abs(x - middle) < 0.5);
+    assert.equal(atBoundary(boundary.filled).length, 1, "one filled marker at the shared boundary: " + JSON.stringify(boundary));
+    assert.equal(atBoundary(boundary.open).length, 1, "the overridden outgoing endpoint is open: " + JSON.stringify(boundary));
+    assert.ok(atBoundary(boundary.filled)[0][1] < atBoundary(boundary.open)[0][1], "the filled marker is the incoming 3 kN, above the open 1 kN");
+    assert.equal(boundary.filled.length, 3, "beginning, governing incoming value and terminal value");
+    // A continuous boundary (1 kN on both sides) is marked once, filled.
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [{ type: "constant", begin_time: 0, end_time: 1, parameters: { value: 1 } },
+      { type: "linear", begin_time: 1, end_time: 2, parameters: { initial_value: 1, rate: 2 } }] }));
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => node.querySelectorAll("svg polyline").length === 2 && node.querySelectorAll('circle[data-marker="open"]').length === 0 &&
+      node.querySelectorAll('circle[data-marker="filled"]').length === 3, await preview.elementHandle());
+    // LH-R15: a sequence with period 0.7 s and three repetitions (derived end 2.0999999999999996 s) followed by a stage beginning
+    // at 2.1 s: the incoming stage governs the equivalent coordinate (filled 8 kN); the sequence terminal value is open; no
+    // additional repetition is drawn.
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [{ type: "repeated_sequence", begin_time: 0,
+      parameters: { period: 0.7, number_of_cycles: 3, sequence: [{ type: "linear", begin_time: 0, end_time: 0.35, parameters: { initial_value: 0, rate: 2 } },
+        { type: "constant", begin_time: 0.35, end_time: 0.7, parameters: { value: 5 } }] } },
+      { type: "constant", begin_time: 2.1, end_time: 3, parameters: { value: 8 } }] }));
+    await preview.getByLabel("From t (s)").fill("0");
+    await preview.getByLabel("To t (s)").fill("3");
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => node.querySelectorAll("svg polyline").length === 7, await preview.elementHandle());
+    const sequenceBoundary = await markers();
+    const ends = await preview.locator("svg").evaluate((svg) => [...svg.querySelectorAll("polyline")].map((line) =>
+      line.getAttribute("points").trim().split(" ").map((pair) => pair.split(",").map(Number))));
+    const switchX = ends[6][0][0];
+    assert.equal(sequenceBoundary.filled.filter(([x]) => Math.abs(x - switchX) < 0.5).length, 1, JSON.stringify(sequenceBoundary));
+    assert.equal(sequenceBoundary.open.filter(([x]) => Math.abs(x - switchX) < 0.5).length, 1, JSON.stringify(sequenceBoundary));
+    assert.ok(ends.slice(0, 6).every((line) => line.every(([x]) => x <= switchX + 0.5)), "no additional repetition beyond the terminal coordinate");
+    // LH-R12: an executed terminal point constituent coinciding with a top-level point is a structural chronology error.
+    await preview.locator("textarea").fill(JSON.stringify({ temporal_evolution: [{ type: "repeated_sequence", begin_time: 0,
+      parameters: { period: 1, number_of_cycles: 3, sequence: [{ type: "constant", begin_time: 0, end_time: 1, parameters: { value: 1 } },
+        { type: "tabulated", parameters: { values: [[1, 5]] } }] } }, { type: "tabulated", parameters: { values: [[3, 7]] } }] }));
+    await preview.getByRole("button", { name: "Draw" }).click();
+    await page.waitForFunction((node) => /stage_point_domain_duplicate/.test(node.textContent), await preview.locator('p[role="status"]').elementHandle());
     assert.equal(await preview.locator("svg > *").count(), 0);
     assert.deepEqual(errors, []);
   } finally {
