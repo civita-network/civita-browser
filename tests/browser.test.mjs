@@ -1866,6 +1866,57 @@ test("temporal illustration follows the marker conventions and draws large cycle
   }
 });
 
+// LH-F33 (LH-T08.10): point-domain ownership in repeated sequences is decided by the shared temporal module. A point constituent at an
+// internal translated constituent boundary is overridden by the incoming interval and carries no governing marker in any repetition;
+// a point constituent at the truncation of a fractional final repetition governs the terminal coordinate and is drawn there.
+test("repeated-sequence point constituents: overridden points carry no marker and a terminal point governs (LH-F33), desktop and mobile", async () => {
+  const level = (b, e, v) => ({ type: "constant", begin_time: b, end_time: e, parameters: { value: v } });
+  const point = (t, v) => ({ type: "tabulated", parameters: { values: [[t, v]] } });
+  const sequence = (constituents, period, cycles) => ({ type: "repeated_sequence", begin_time: 0, parameters: { period, number_of_cycles: cycles, sequence: constituents } });
+  const markers = async (preview) => preview.locator("svg").evaluate((svg) => {
+    const at = (kind) => [...svg.querySelectorAll('circle[data-marker="' + kind + '"]')].map((c) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]);
+    return { filled: at("filled"), open: at("open") };
+  });
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
+    const { page, errors, close } = await open({}, viewport, undefined, { pinLocal: true });
+    try {
+      await select(page, "temporal_parametrizations");
+      const preview = await openTemporalTerm(page, "repeated_sequence");
+      const draw = async (stage) => {
+        await preview.locator("textarea").fill(JSON.stringify(stage));
+        await preview.getByRole("button", { name: "Draw" }).click();
+        await page.waitForFunction((node) => node.querySelector('p[role="status"]').textContent !== "Evaluating…", await preview.elementHandle());
+        assert.equal(await preview.locator(".temporal-message.error").count(), 0, JSON.stringify(stage));
+        return markers(preview);
+      };
+      // Four repetitions of 1 kN, a 2 kN point at 0.025 s and 3 kN (period 0.1 s): the governing (filled) markers equal those of the same
+      // sequence without the point constituent, and the overridden point appears in every repetition, first, intermediate and final,
+      // only as an open (non-governing) marker at its value, between the two levels.
+      const withPoint = await draw(sequence([level(0, 0.025, 1), point(0.025, 2), level(0.025, 0.1, 3)], 0.1, 4));
+      const withoutPoint = await draw(sequence([level(0, 0.025, 1), level(0.025, 0.1, 3)], 0.1, 4));
+      assert.deepEqual(withPoint.filled, withoutPoint.filled, `${viewport.width} px: overridden internal points are not drawn as governing values`);
+      assert.equal(withPoint.open.length, withoutPoint.open.length + 4, `${viewport.width} px: ${JSON.stringify(withPoint)}`);
+      const extra = withPoint.open.filter(([x, y]) => !withoutPoint.open.some(([u, v]) => u === x && v === y));
+      const levels = withPoint.filled.map(([, y]) => y);
+      assert.equal(new Set(extra.map(([, y]) => y)).size, 1, "one point value");
+      assert.ok(extra.every(([, y]) => y < Math.max(...levels) && y > Math.min(...levels)), "the point value lies between the levels");
+      const xs = extra.map(([x]) => x).sort((p, q) => p - q);
+      const steps = xs.slice(1).map((x, i) => x - xs[i]);
+      assert.ok(steps.every((d) => Math.abs(d - steps[0]) < 1.5), `${viewport.width} px: one marker per repetition ${JSON.stringify(xs)}`);
+      // 2.5 repetitions with the point at 0.5 s of a 1 s reference: the terminal filled marker is the point value 2 kN, between the levels.
+      const terminal = await draw(sequence([level(0, 0.5, 1), point(0.5, 2), level(0.5, 1, 3)], 1, 2.5));
+      const ys = terminal.filled.map(([, y]) => y);
+      const last = terminal.filled.reduce((a, b) => (b[0] > a[0] ? b : a));
+      assert.ok(last[1] < Math.max(...ys) && last[1] > Math.min(...ys), `${viewport.width} px: terminal point marker ${JSON.stringify(terminal)}`);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+      assert.equal(overflow, false, `${viewport.width} px: no horizontal overflow`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  }
+});
+
 test("mobile layout keeps the temporal illustration usable without horizontal overflow", async () => {
   for (const width of [390, 360]) {
     const { page, errors, close } = await open({}, { width, height: 800 });
