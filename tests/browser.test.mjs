@@ -66,8 +66,9 @@ const requested = [];
 // are served from the local checkout (with overrides), so pinned resources can be tested with synthetic content.
 const TEST_REVISION = "0123456789abcdef0123456789abcdef01234567";
 const schemaPinnedRaw = "https://raw.githubusercontent.com/civita-network/civita-experimental-database-schema/" + TEST_REVISION + "/";
-async function open(overrides = {}, viewport = { width: 1440, height: 1000 }, url = page_url, { pinLocal = false } = {}) {
+async function open(overrides = {}, viewport = { width: 1440, height: 1000 }, url = page_url, { pinLocal = false, setup } = {}) {
   const context = await browser.newContext({ viewport });
+  await setup?.(context);
   if (pinLocal) {
     await context.route((target) => target.href.startsWith(
       "https://api.github.com/repos/civita-network/civita-experimental-database-schema/commits/"), (route) =>
@@ -146,7 +147,7 @@ test("navigation registers Tests after Specimens with its three vocabularies, wi
     assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
   }
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
-  assert.deepEqual(entities.slice(-5), ["Specimens", "Tests", "Boundary Interfaces", "Measurement Devices", "Loading Histories"]);
+  assert.deepEqual(entities.slice(-6), ["Specimens", "Tests", "Boundary Interfaces", "Measurement Devices", "Loading Histories", "Data"]);
   const vocabularies = await page.evaluate(() => experimentalResources.vocabulary.map(({ id, label }) => id + " " + label));
   assert.equal(vocabularies.filter((item) => /boundary_interface_types|Boundary Interface Types/.test(item)).join(),
     "boundary_interface_types Boundary Interface Types");
@@ -574,10 +575,10 @@ test("Boundary Interfaces is registered as an Experimental Database entity with 
   assert.deepEqual(route.ancestors, ["CIVITA Components", "Experimental Database"]);
   assert.deepEqual(route.related, ["tests"]);
   // Hierarchy order (CIVITA-ADR-INF-0008, BR-ORG-12): Boundary Interfaces follows Tests and precedes Loading Histories
-  // (CIVITA-ADR-EDB-0021), with Measurement Devices (CIVITA-ADR-EDB-0022) between them.
+  // (CIVITA-ADR-EDB-0021), with Measurement Devices (CIVITA-ADR-EDB-0022) between them; Data (CIVITA-ADR-EDB-0023) is last.
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
-  assert.deepEqual(entities.slice(-4), ["Tests", "Boundary Interfaces", "Measurement Devices", "Loading Histories"]);
-  assert.equal(entities.length, 13);
+  assert.deepEqual(entities.slice(-5), ["Tests", "Boundary Interfaces", "Measurement Devices", "Loading Histories", "Data"]);
+  assert.equal(entities.length, 14);
   const ids = await page.evaluate(() => [...routes.keys()]);
   // Boundary Interface Roles (CIVITA-ADR-EDB-0021) is an approved Loading Histories vocabulary; Boundary Interface Types
   // is published under BI-T07 (CIVITA-ADR-EDB-0018).
@@ -613,7 +614,7 @@ test("Measurement Devices entity shows the eight common properties, the notice a
   });
   assert.deepEqual(route, { kind: "entity", source: { owner: "civita-network", repository: "civita-experimental-database-schema",
     ref: "main", path: "measurement_devices.schema.json" }, ancestors: ["CIVITA Components", "Experimental Database"],
-  related: ["tests", "loading-histories", "units"], hierarchyKey: "measurement_devices", vocabularies: ["measurement_device_types"] });
+  related: ["tests", "loading-histories", "data", "units"], hierarchyKey: "measurement_devices", vocabularies: ["measurement_device_types"] });
   await select(page, "measurement-devices");
   assert.deepEqual(Object.keys(devicesSchema.properties), MD_PROPERTIES);
   assert.equal(await page.locator("#page-title").textContent(), "Measurement Devices");
@@ -999,7 +1000,7 @@ test("Geometry Standards is a controlled vocabulary with nine terms linked to th
       navigation: document.querySelector("#navigation").textContent
     }));
     assert.deepEqual(registration.libraries, ["geometry-library", "reinforcement-library"]);
-    assert.deepEqual(registration.vocabularies, ["bar-designations", "geometry-standards", "units"]);
+    assert.deepEqual(registration.vocabularies, ["bar-designations", "geometry-standards", "units", "physical-quantities"]);
     assert.doesNotMatch(registration.navigation, /Standardized Geometry Library/);
     await select(page, "geometry-library");
     assert.equal(await page.locator("#count").textContent(), "8 geometry types");
@@ -1270,6 +1271,12 @@ const BASELINE_INVENTORY = {
   "geometry-standards": ["vocabulary", "civita-schema:libraries/geometry/geometry_standards.json"],
   // CIVITA-ADR-0017: the CIVITA-wide Units Library, added to Global Resources after the reorganization.
   "units": ["vocabulary", "civita-schema:libraries/units/units_types.json"],
+  // CIVITA-ADR-EDB-0023 and Task 08.10: the Data entity, its seven vocabularies and the Physical Quantities Library.
+  "physical-quantities": ["vocabulary", "civita-schema:libraries/physical_quantities/physical_quantities.json"],
+  "data": ["entity", "civita-experimental-database-schema:data.schema.json"],
+  ...Object.fromEntries(["data_column_types", "statistical_descriptors", "data_column_roles", "source_presentation_types",
+    "extraction_methods", "quantity_origins", "data_storage_types"].map((id) =>
+    [id, ["vocabulary", "civita-experimental-database-schema:" + vocabularyFolder + id + ".json"]])),
   "experimental-database": ["overview", "civita-experimental-database-schema:database_hierarchy.json"],
   ...Object.fromEntries(["aggregate_types", "air_entrainment_types", "cement_types", "fiber_types", "fly_ash_classes",
     "hydration_accelerator_types", "materials_class", "reinforcement_material_types", "rheology_modifier_types",
@@ -1288,7 +1295,7 @@ test("published resource inventory, identifiers, sources and draft notices are u
     [route.id, [route.kind, route.source ? route.source.repository + ":" + route.source.path : null]])));
   assert.deepEqual(inventory, BASELINE_INVENTORY);
   const notices = await page.evaluate(() => [...routes.values()].filter((route) => route.notice).map((route) => route.id).sort());
-  assert.deepEqual(notices, ["boundary-interfaces", "loading-histories", "measurement-devices", "tests", "units"]);
+  assert.deepEqual(notices, ["boundary-interfaces", "data", "loading-histories", "measurement-devices", "tests", "units"]);
   for (const id of unpublished) assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
   assert.deepEqual(errors, []);
   await close();
@@ -1308,7 +1315,7 @@ test("entities follow database_hierarchy.json and their vocabularies follow the 
   assert.deepEqual(configured.map(({ hierarchyKey }) => hierarchyKey), order.filter((key) => configured.some((item) => item.hierarchyKey === key)));
   assert.deepEqual(configured.map(({ hierarchyKey }) => hierarchyKey), ["literature_sources", "keywords", "material_batches", "geometries",
     "reinforcement_layouts", "reinforcement_materials", "reinforcement_components", "printing_variables", "specimens", "tests", "boundary_interfaces",
-    "measurement_devices", "loading_histories"]);
+    "measurement_devices", "loading_histories", "data"]);
   // The navigation and the Overview show the same order.
   const labels = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
   assert.deepEqual(await page.locator('#tree-experimental-database [data-kind="entity"]').allTextContents(), labels);
@@ -1405,7 +1412,7 @@ test("Global Resources and the other components keep their navigation", async ()
     return { categories, planned };
   });
   assert.deepEqual(groups.categories, [["Libraries", ["Geometry Library", "Reinforcement Library"]],
-    ["Controlled Vocabularies", ["Bar Designations", "Geometry Standards", "Units"]]]);
+    ["Controlled Vocabularies", ["Bar Designations", "Geometry Standards", "Units", "Physical Quantities"]]]);
   assert.deepEqual(groups.planned, ["Computational Database", "Parameter Identification", "Validation", "Benchmarking"].map((label) =>
     [label, ["Libraries", "Controlled Vocabularies", "Entities"]]));
   // Global vocabularies and libraries are not duplicated within the Experimental Database (BR-ORG-07).
@@ -1435,12 +1442,16 @@ test("entity pages give access to associated vocabularies, libraries and related
     "tests": [["Controlled vocabularies", ["Test Types", "Conditioning Types", "Conditioning Purposes"]], ["Related entities", ["Specimens"]]],
     "boundary-interfaces": [["Controlled vocabularies", ["Boundary Interface Types"]], ["Related entities", ["Tests"]]],
     // CIVITA-ADR-EDB-0022: the Measurement Device Types vocabulary, then the CIVITA-wide Units Library.
-    "measurement-devices": [["Controlled vocabularies", ["Measurement Device Types", "Units"]], ["Related entities", ["Tests", "Loading Histories"]]],
+    "measurement-devices": [["Controlled vocabularies", ["Measurement Device Types", "Units"]], ["Related entities", ["Tests", "Loading Histories", "Data"]]],
     // CIVITA-ADR-EDB-0021: the twelve vocabularies in schema order, then the CIVITA-wide Units Library.
     "loading-histories": [["Controlled vocabularies", ["Loading Categories", "Loading Quantities", "Condition Bases",
       "Loading History Qualifiers", "Environmental Media", "Chemical Species", "Pressure References", "Boundary Interface Roles",
       "Control Modes", "Control Transformations", "Termination Criterion Types", "Temporal Parametrizations", "Units"]],
-      ["Related entities", ["Tests", "Boundary Interfaces", "Measurement Devices"]]]
+      ["Related entities", ["Tests", "Boundary Interfaces", "Measurement Devices"]]],
+    // CIVITA-ADR-EDB-0023: the seven Data vocabularies in schema order, then the CIVITA-wide libraries.
+    "data": [["Controlled vocabularies", ["Source Presentation Types", "Extraction Methods", "Quantity Origins", "Data Column Types",
+      "Statistical Descriptors", "Data Column Roles", "Data Storage Types", "Physical Quantities", "Units"]],
+      ["Related entities", ["Tests", "Measurement Devices"]]]
   };
   for (const id of await page.evaluate(() => experimentalResources.entity.map(({ id }) => id))) {
     await select(page, id);
@@ -1492,7 +1503,7 @@ test("related entities on every entity page follow the database hierarchy order"
     assert.deepEqual(ranks, [...ranks].sort((first, second) => first - second), id + ": " + labels.join(", "));
     checked++;
   }
-  assert.equal(checked, 6);
+  assert.equal(checked, 7);
   assert.deepEqual(errors, []);
   await close();
 });
@@ -2115,4 +2126,171 @@ test("vocabulary illustrations display the quantity and unit of the synthetic re
   } finally {
     await close();
   }
+});
+
+// CIVITA-ADR-EDB-0023 (DAT-T06): the Data entity page and its synthetic regression records.
+async function openDataExamples(page) {
+  const examples = page.locator("#examples");
+  await examples.waitFor();
+  if (!(await examples.evaluate((node) => node.open))) await examples.locator("> summary").click();
+  await page.locator("#examples-content .data-examples select option").first().waitFor({ state: "attached", timeout: 30000 });
+}
+const dataIndex = JSON.parse(readSchemaFile("examples/data/index.json"));
+
+test("Data is registered after Loading Histories with its seven vocabularies and a Phase I notice", async () => {
+  const { page, errors, close } = await open();
+  try {
+    const data = await page.evaluate(() => {
+      const route = routes.get("data");
+      return { vocabularies: route.vocabularies, notice: route.notice, related: route.related };
+    });
+    assert.deepEqual(data.vocabularies, ["source_presentation_types", "extraction_methods", "quantity_origins",
+      "data_column_types", "statistical_descriptors", "data_column_roles", "data_storage_types"]);
+    assert.match(data.notice, /CIVITA-ADR-EDB-0023/);
+    assert.match(data.notice, /not yet been independently verified or formally accepted/);
+    assert.match(data.notice, /not a formal release/);
+    assert.deepEqual(data.related, ["tests", "measurement-devices", "physical-quantities", "units"]);
+    const order = await page.evaluate(() => experimentalResources.entity.map(({ id }) => id));
+    assert.equal(order.at(-1), "data");
+    // The legacy Data vocabularies are not registered.
+    for (const legacy of ["data_types", "quantity_reported", "quantity_reported_types", "extraction_method_types"]) {
+      assert.equal(await page.evaluate((id) => routes.has(id), legacy), false, legacy);
+    }
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});
+
+test("Data examples render every synthetic record with the shared module, CSV files, plots and check results", async () => {
+  const { page, errors, close } = await open({}, undefined, page_url, { pinLocal: true });
+  try {
+    requested.length = 0;
+    await select(page, "data");
+    await openDataExamples(page);
+    const panel = page.locator("#examples-content .data-examples");
+    const options = await panel.locator("select option").evaluateAll((nodes) => nodes.map((node) => node.value));
+    assert.deepEqual(options, dataIndex.records.map((record) => record.file));
+    assert.match(await panel.textContent(), /not experimental data/);
+    assert.match(await panel.textContent(), /synthetic/);
+    for (const record of dataIndex.records) {
+      await panel.locator("select").selectOption(record.file);
+      await page.waitForFunction((id) => {
+        const text = document.querySelector("#examples-content .data-examples")?.textContent ?? "";
+        return text.includes(id) && text.includes("Local and file checks");
+      }, record.file.replace(".json", ""), { timeout: 15000 });
+      const text = await panel.textContent();
+      assert.match(text, /no failed check/, record.configuration + ": " + text.slice(0, 400));
+      assert.doesNotMatch(text, /Select Refresh/, record.configuration);
+      const json = JSON.parse(readSchemaFile(dataIndex.package_root + "/" + record.file));
+      // Every plot whose checks pass is drawn, with one polyline or marker set per ordinate column.
+      const plots = await panel.locator("svg.temporal-plot").count();
+      assert.equal(plots, (json.plots ?? []).length, record.configuration);
+      // The observation table has one header cell per declared column.
+      const headers = await panel.locator(".data-table").nth(1).locator("th").count();
+      assert.equal(headers, json.columns.length, record.configuration);
+    }
+    // The module, the CSV files and the synthetic fixture are read from the schema repository at the resolved commit.
+    assert.ok(requested.includes("tools/data/core.mjs"));
+    assert.ok(requested.includes("examples/data/files/DAT0007_stress_strain.csv"));
+    assert.ok(requested.includes("tests/fixtures/data_synthetic_physical_quantities.json"));
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});
+
+test("Data examples keep exact numerical lexemes and distinguish missing values from empty strings", async () => {
+  const { page, errors, close } = await open({}, undefined, page_url, { pinLocal: true });
+  try {
+    await select(page, "data");
+    await openDataExamples(page);
+    const panel = page.locator("#examples-content .data-examples");
+    await panel.locator("select").selectOption("DAT0016.json");
+    await page.waitForFunction(() => (document.querySelector("#examples-content .data-examples")?.textContent ?? "").includes("DAT0016"));
+    const cells = await panel.locator(".data-table").nth(1).locator("td.number").allTextContents();
+    for (const lexeme of ["1.50", "2.000", "1.0e-3", "-0", "9007199254740993", "6.02E23", "1E3"]) {
+      assert.ok(cells.includes(lexeme), lexeme + " in " + cells.join(" "));
+    }
+    await panel.locator("select").selectOption("DAT0011.json");
+    await page.waitForFunction(() => (document.querySelector("#examples-content .data-examples")?.textContent ?? "").includes("DAT0011"));
+    const table = panel.locator(".data-table").nth(1);
+    assert.ok(await table.locator("td.missing").count() > 0);
+    assert.ok((await table.locator("td").allTextContents()).includes('""'));
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});
+
+test("Data examples report failed checks from the module instead of drawing invalid plots", async () => {
+  const record = JSON.parse(readSchemaFile(dataIndex.package_root + "/DAT0006.json"));
+  record.plots = [{ x_column: record.columns[0].name, y_columns: ["undeclared_column"] }];
+  const { page, errors, close } = await open({ [dataIndex.package_root + "/DAT0006.json"]: JSON.stringify(record) },
+    undefined, page_url, { pinLocal: true });
+  try {
+    await select(page, "data");
+    await openDataExamples(page);
+    const panel = page.locator("#examples-content .data-examples");
+    await panel.locator("select").selectOption("DAT0006.json");
+    await page.waitForFunction(() => (document.querySelector("#examples-content .data-examples")?.textContent ?? "").includes("DAT0006"));
+    const text = await panel.textContent();
+    assert.match(text, /1 failed/);
+    assert.match(text, /plot_references/);
+    assert.match(text, /Plot 1 is not drawn/);
+    assert.equal(await panel.locator("svg.temporal-plot").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});
+
+// Task 08.10: the Physical Quantities Library under Global Resources -> Controlled Vocabularies, served here from a local
+// civita-schema checkout (CIVITA_COMMON_SCHEMA_DIR, default ../civita-schema) at a fixed test revision.
+const commonSchemaDir = resolve(process.env.CIVITA_COMMON_SCHEMA_DIR ?? new URL("../civita-schema", root).pathname);
+const COMMON_REVISION = "fedcba9876543210fedcba9876543210fedcba98";
+async function serveCommonSchema(context, overrides = {}) {
+  await context.route((target) => target.href.startsWith("https://api.github.com/repos/civita-network/civita-schema/commits/"),
+    (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ sha: COMMON_REVISION }) }));
+  const prefix = "https://raw.githubusercontent.com/civita-network/civita-schema/" + COMMON_REVISION + "/";
+  await context.route((target) => target.href.startsWith(prefix), (route) => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname.split("/" + COMMON_REVISION + "/")[1]);
+    let body;
+    try { body = overrides[path] ?? readFileSync(resolve(commonSchemaDir, path), "utf8"); } catch {
+      return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "Not found" });
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body });
+  });
+}
+const physicalQuantitiesPath = "libraries/physical_quantities/physical_quantities.json";
+let physicalQuantitiesAvailable = true;
+try { readFileSync(resolve(commonSchemaDir, physicalQuantitiesPath)); } catch { physicalQuantitiesAvailable = false; }
+
+test("Physical Quantities is a global controlled vocabulary with an empty-library notice", { skip: !physicalQuantitiesAvailable &&
+  "civita-schema checkout without the Physical Quantities Library" }, async () => {
+  const { page, errors, close } = await open({}, undefined, page_url, { setup: (context) => serveCommonSchema(context) });
+  try {
+    const path = await page.evaluate(() => {
+      const labels = [];
+      for (let node = routes.get("physical-quantities").button.parentElement; node; node = node.parentElement) {
+        if (node.tagName === "DETAILS") labels.unshift(node.querySelector(":scope > summary").textContent.trim());
+      }
+      return labels;
+    });
+    assert.ok(path.includes("Global Resources") && path.includes("Controlled Vocabularies"), path.join(" > "));
+    await select(page, "physical-quantities");
+    const library = JSON.parse(readFileSync(resolve(commonSchemaDir, physicalQuantitiesPath), "utf8"));
+    const body = await page.locator("main").textContent();
+    if (!library.entries.length) assert.match(body, /No entry is adopted yet/);
+    assert.match(body, /Task 08\.10/);
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});
+
+test("Physical Quantities shows adopted entries and drops the empty-library notice", { skip: !physicalQuantitiesAvailable &&
+  "civita-schema checkout without the Physical Quantities Library" }, async () => {
+  const library = JSON.parse(readFileSync(resolve(commonSchemaDir, physicalQuantitiesPath), "utf8"));
+  const synthetic = JSON.parse(readFileSync(resolve(commonSchemaDir, "tests/fixtures/physical_quantities/synthetic_library.json"), "utf8"));
+  const { page, errors, close } = await open({}, undefined, page_url, { setup: (context) => serveCommonSchema(context,
+    { [physicalQuantitiesPath]: JSON.stringify({ ...library, entries: synthetic.entries }) }) });
+  try {
+    await select(page, "physical-quantities");
+    const body = await page.locator("main").textContent();
+    assert.doesNotMatch(body, /No entry is adopted yet/);
+    for (const entry of synthetic.entries) assert.match(body, new RegExp(entry.term));
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
 });
