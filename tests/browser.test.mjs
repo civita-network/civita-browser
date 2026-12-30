@@ -146,7 +146,7 @@ test("navigation registers Tests after Specimens with its three vocabularies, wi
     assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
   }
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
-  assert.deepEqual(entities.slice(-4), ["Specimens", "Tests", "Boundary Interfaces", "Loading Histories"]);
+  assert.deepEqual(entities.slice(-5), ["Specimens", "Tests", "Boundary Interfaces", "Measurement Devices", "Loading Histories"]);
   const vocabularies = await page.evaluate(() => experimentalResources.vocabulary.map(({ id, label }) => id + " " + label));
   assert.equal(vocabularies.filter((item) => /boundary_interface_types|Boundary Interface Types/.test(item)).join(),
     "boundary_interface_types Boundary Interface Types");
@@ -574,10 +574,10 @@ test("Boundary Interfaces is registered as an Experimental Database entity with 
   assert.deepEqual(route.ancestors, ["CIVITA Components", "Experimental Database"]);
   assert.deepEqual(route.related, ["tests"]);
   // Hierarchy order (CIVITA-ADR-INF-0008, BR-ORG-12): Boundary Interfaces follows Tests and precedes Loading Histories
-  // (CIVITA-ADR-EDB-0021); Measurement Devices, between them in the hierarchy, is not registered.
+  // (CIVITA-ADR-EDB-0021), with Measurement Devices (CIVITA-ADR-EDB-0022) between them.
   const entities = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
-  assert.deepEqual(entities.slice(-3), ["Tests", "Boundary Interfaces", "Loading Histories"]);
-  assert.equal(entities.length, 12);
+  assert.deepEqual(entities.slice(-4), ["Tests", "Boundary Interfaces", "Measurement Devices", "Loading Histories"]);
+  assert.equal(entities.length, 13);
   const ids = await page.evaluate(() => [...routes.keys()]);
   // Boundary Interface Roles (CIVITA-ADR-EDB-0021) is an approved Loading Histories vocabulary; Boundary Interface Types
   // is published under BI-T07 (CIVITA-ADR-EDB-0018).
@@ -595,6 +595,88 @@ test("Boundary Interfaces is registered as an Experimental Database entity with 
     pinRevision: true, definitionField: "schema", boundaryInterfaceCompanions: true });
   assert.deepEqual(errors, []);
   await close();
+});
+
+// CIVITA-ADR-EDB-0022 (MD-T03): the draft Measurement Devices entity and its 18 approved types.
+const devicesSchema = JSON.parse(readSchemaFile("measurement_devices.schema.json"));
+const deviceTypes = JSON.parse(readSchemaFile("concrete-experimental-database-vocab/measurement_device_types.json")).entries;
+const MD_PROPERTIES = ["measurement_device_id", "source_id", "test_id", "measurement_device_type", "measurement_points",
+  "measurement_direction", "parameters", "notes"];
+const MD_PARAMETERS = { load_cell: ["force_capacity", "N"], displacement_transducer: ["measurement_range", "mm"],
+  extensometer: ["gauge_length", "mm"], strain_gauge: ["gauge_length", "mm"], pressure_transducer: ["pressure_capacity", "MPa"] };
+
+test("Measurement Devices entity shows the eight common properties, the notice and its associations", async () => {
+  const { page, errors, close } = await open();
+  const route = await page.evaluate(() => {
+    const { kind, source, ancestors, related, hierarchyKey, vocabularies } = routes.get("measurement-devices");
+    return { kind, source, ancestors, related, hierarchyKey, vocabularies };
+  });
+  assert.deepEqual(route, { kind: "entity", source: { owner: "civita-network", repository: "civita-experimental-database-schema",
+    ref: "main", path: "measurement_devices.schema.json" }, ancestors: ["CIVITA Components", "Experimental Database"],
+  related: ["tests", "loading-histories", "units"], hierarchyKey: "measurement_devices", vocabularies: ["measurement_device_types"] });
+  await select(page, "measurement-devices");
+  assert.deepEqual(Object.keys(devicesSchema.properties), MD_PROPERTIES);
+  assert.equal(await page.locator("#page-title").textContent(), "Measurement Devices");
+  assert.equal(await page.locator("#count").textContent(), "8 properties");
+  assert.deepEqual(await page.locator("#entries > details.entry .entry-title").allTextContents(), MD_PROPERTIES);
+  assert.equal(await page.locator("#description").textContent(), devicesSchema.metadata.description);
+  for (const key of MD_PROPERTIES) {
+    const badges = await entry(page.locator("#entries"), key).locator(".identifier").allTextContents();
+    assert.ok(badges.includes(devicesSchema.required.includes(key) ? "Required" : "Optional"), key + " " + badges);
+  }
+  assert.ok((await (await expand(entry(page.locator("#entries"), "measurement_device_id"))).textContent()).includes("^DEV[0-9]{4}$"));
+  const noticeText = await page.locator("#notice").textContent();
+  for (const phrase of ["Draft for scientific inspection", "CIVITA-ADR-EDB-0022", "18 measurement device types",
+    "five optional type-specific parameters", "never inferred", "Independent verification is pending", "not a formal release"]) {
+    assert.ok(noticeText.includes(phrase), phrase);
+  }
+  assert.deepEqual(await page.locator('#tree-measurement-devices [data-kind="vocabulary"]').allTextContents(), ["Measurement Device Types"]);
+  assert.equal(/devices_and_supports/.test(await page.locator("main").textContent()), false);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("Measurement Device Types publishes the 18 approved types and the five parameter associations", async () => {
+  assert.equal(deviceTypes.length, 18);
+  for (const [viewport, width] of [[{ width: 1440, height: 1000 }, 1440], [{ width: 390, height: 844 }, 390], [{ width: 360, height: 780 }, 360]]) {
+    const { page, errors, close } = await open({}, viewport);
+    const route = await page.evaluate(() => {
+      const { kind, source, pinRevision, definitionField } = routes.get("measurement_device_types");
+      return { kind, path: source.path, pinRevision, definitionField };
+    });
+    assert.deepEqual(route, { kind: "vocabulary", path: "concrete-experimental-database-vocab/measurement_device_types.json",
+      pinRevision: true, definitionField: "schema" });
+    await select(page, "measurement_device_types");
+    assert.equal(await page.locator("#count").textContent(), "18 terms");
+    assert.deepEqual(await page.locator("#entries > details.entry .entry-title").allTextContents(), deviceTypes.map(({ term }) => term));
+    assert.deepEqual(await page.locator("#entries > details.entry > summary .entry-description").allTextContents(),
+      deviceTypes.map(({ definition }) => definition));
+    if (width === 1440) {
+      for (const { term } of deviceTypes) {
+        const body = await expand(entry(page.locator("#entries"), term));
+        await body.getByText("Canonical Measurement Device Type " + term + ":", { exact: false }).first().waitFor({ timeout: 30000 });
+        const text = await body.textContent();
+        assert.ok(text.includes("measurement_devices.schema.json#/$defs/measurement_device_types/$defs/" + term), term);
+        const approved = MD_PARAMETERS[term];
+        assert.ok(text.includes(approved ? "Approved type-specific parameter: " + approved[0] : "No type-specific parameter is approved"), term);
+      }
+      // The nested definition of each parametrized type shows the parameter, its physical dimension, unit and bound.
+      const dimensions = { N: "force", mm: "length", MPa: "pressure" };
+      for (const [term, [parameter, unit]] of Object.entries(MD_PARAMETERS)) {
+        const body = await expand(entry(page.locator("#entries"), term));
+        for (let depth = 0; depth < 6; depth++) {
+          await body.evaluate((node) => node.querySelectorAll("details:not([open]) > summary").forEach((summary) => summary.click()));
+          await page.waitForTimeout(200);
+        }
+        const nested = (await body.innerText()).replace(/\s+/g, " ");
+        assert.ok(nested.includes(parameter), term);
+        assert.ok(new RegExp("Physical dimension " + dimensions[unit] + " Unit " + unit + " Exclusive minimum 0").test(nested), term + ": " + nested);
+      }
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), String(width));
+    assert.deepEqual(errors, []);
+    await close();
+  }
 });
 
 test("Boundary Interfaces entity shows the seven common properties, draft status and development notice", async () => {
@@ -1164,8 +1246,10 @@ function schemaVocabularyPaths(value, found = []) {
 // Published resource inventory before the reorganization (Browser 2e361c4): identifier, kind and authoritative source;
 // test_types was added with its first approved definition (CIVITA-ADR-EDB-0015), conditioning_types and
 // conditioning_purposes with their approved terms (CIVITA-ADR-EDB-0016), and the Loading Histories entity with its twelve
-// vocabularies (CIVITA-ADR-EDB-0021).
+// vocabularies (CIVITA-ADR-EDB-0021), and the Measurement Devices entity with its vocabulary (CIVITA-ADR-EDB-0022).
 const BASELINE_INVENTORY = {
+  "measurement-devices": ["entity", "civita-experimental-database-schema:measurement_devices.schema.json"],
+  measurement_device_types: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/measurement_device_types.json"],
   "loading-histories": ["entity", "civita-experimental-database-schema:loading_histories.schema.json"],
   loading_categories: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/loading_categories.json"],
   loading_quantities: ["vocabulary", "civita-experimental-database-schema:concrete-experimental-database-vocab/loading_quantities.json"],
@@ -1204,7 +1288,7 @@ test("published resource inventory, identifiers, sources and draft notices are u
     [route.id, [route.kind, route.source ? route.source.repository + ":" + route.source.path : null]])));
   assert.deepEqual(inventory, BASELINE_INVENTORY);
   const notices = await page.evaluate(() => [...routes.values()].filter((route) => route.notice).map((route) => route.id).sort());
-  assert.deepEqual(notices, ["boundary-interfaces", "loading-histories", "tests", "units"]);
+  assert.deepEqual(notices, ["boundary-interfaces", "loading-histories", "measurement-devices", "tests", "units"]);
   for (const id of unpublished) assert.equal(await page.evaluate((target) => routes.has(target), id), false, id);
   assert.deepEqual(errors, []);
   await close();
@@ -1224,7 +1308,7 @@ test("entities follow database_hierarchy.json and their vocabularies follow the 
   assert.deepEqual(configured.map(({ hierarchyKey }) => hierarchyKey), order.filter((key) => configured.some((item) => item.hierarchyKey === key)));
   assert.deepEqual(configured.map(({ hierarchyKey }) => hierarchyKey), ["literature_sources", "keywords", "material_batches", "geometries",
     "reinforcement_layouts", "reinforcement_materials", "reinforcement_components", "printing_variables", "specimens", "tests", "boundary_interfaces",
-    "loading_histories"]);
+    "measurement_devices", "loading_histories"]);
   // The navigation and the Overview show the same order.
   const labels = await page.evaluate(() => experimentalResources.entity.map(({ label }) => label));
   assert.deepEqual(await page.locator('#tree-experimental-database [data-kind="entity"]').allTextContents(), labels);
@@ -1350,11 +1434,13 @@ test("entity pages give access to associated vocabularies, libraries and related
       ["Related entities", ["Material Batches", "Geometries", "Reinforcement Layouts", "Printing Variables"]]],
     "tests": [["Controlled vocabularies", ["Test Types", "Conditioning Types", "Conditioning Purposes"]], ["Related entities", ["Specimens"]]],
     "boundary-interfaces": [["Controlled vocabularies", ["Boundary Interface Types"]], ["Related entities", ["Tests"]]],
+    // CIVITA-ADR-EDB-0022: the Measurement Device Types vocabulary, then the CIVITA-wide Units Library.
+    "measurement-devices": [["Controlled vocabularies", ["Measurement Device Types", "Units"]], ["Related entities", ["Tests", "Loading Histories"]]],
     // CIVITA-ADR-EDB-0021: the twelve vocabularies in schema order, then the CIVITA-wide Units Library.
     "loading-histories": [["Controlled vocabularies", ["Loading Categories", "Loading Quantities", "Condition Bases",
       "Loading History Qualifiers", "Environmental Media", "Chemical Species", "Pressure References", "Boundary Interface Roles",
       "Control Modes", "Control Transformations", "Termination Criterion Types", "Temporal Parametrizations", "Units"]],
-      ["Related entities", ["Tests", "Boundary Interfaces"]]]
+      ["Related entities", ["Tests", "Boundary Interfaces", "Measurement Devices"]]]
   };
   for (const id of await page.evaluate(() => experimentalResources.entity.map(({ id }) => id))) {
     await select(page, id);
@@ -1406,7 +1492,7 @@ test("related entities on every entity page follow the database hierarchy order"
     assert.deepEqual(ranks, [...ranks].sort((first, second) => first - second), id + ": " + labels.join(", "));
     checked++;
   }
-  assert.equal(checked, 5);
+  assert.equal(checked, 6);
   assert.deepEqual(errors, []);
   await close();
 });
