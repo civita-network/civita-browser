@@ -627,7 +627,7 @@ test("Measurement Devices entity shows the eight common properties, the notice a
   assert.ok((await (await expand(entry(page.locator("#entries"), "measurement_device_id"))).textContent()).includes("^DEV[0-9]{4}$"));
   const noticeText = await page.locator("#notice").textContent();
   for (const phrase of ["Draft for scientific inspection", "CIVITA-ADR-EDB-0022", "18 measurement device types",
-    "five optional type-specific parameters", "never inferred", "Independent verification is pending", "not a formal release"]) {
+    "five optional type-specific parameters", "never inferred", "formally accepted by the project leader (MD-T04)", "at most 0.001 (MD-09)", "not a formal release"]) {
     assert.ok(noticeText.includes(phrase), phrase);
   }
   assert.deepEqual(await page.locator('#tree-measurement-devices [data-kind="vocabulary"]').allTextContents(), ["Measurement Device Types"]);
@@ -1704,7 +1704,8 @@ test("Loading Histories is registered after Boundary Interfaces with its notice 
     assert.deepEqual(route.vocabularies, loadingHistoriesVocabularies);
     assert.match(route.notice, /CIVITA-ADR-EDB-0021/);
     assert.match(route.notice, /not a formal release/);
-    assert.match(route.notice, /Dataset-level checks/);
+    assert.match(route.notice, /Measurement Device references are resolved/);
+    assert.match(route.notice, /other dataset-level checks/);
     await select(page, "loading-histories");
     assert.equal(await page.locator("#page-title").textContent(), "Loading Histories");
     assert.equal(await page.locator("#notice").isVisible(), true);
